@@ -1,0 +1,324 @@
+From 4cdeb19fba87fa036e87051a560ce097319500ea Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 13:06:17 +0100
+Subject: [PATCH 13/13] keyguard: fingerprint unlock on the pattern, PIN and
+ password screens
+
+As on Android 6.0: with an enrolled finger, a swipe dismisses the secure
+keyguard while the screen is on; the credential stays the fallback and is
+needed once after every boot. Hints and rejections show in the status line.
+The CM7 Authentec finger lock mode is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: Ie91c502bd87879238872e40f2df1e28ac8a0540a
+---
+ .../policy/impl/KeyguardFingerprint.java      | 174 ++++++++++++++++++
+ .../policy/impl/PasswordUnlockScreen.java     |  18 +-
+ .../policy/impl/PatternUnlockScreen.java      |  12 ++
+ 3 files changed, 203 insertions(+), 1 deletion(-)
+ create mode 100644 policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+
+diff --git a/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+new file mode 100644
+index 000000000..e8c7e5da2
+--- /dev/null
++++ b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+@@ -0,0 +1,174 @@
++/*
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.internal.policy.impl;
++
++import android.content.Context;
++import android.hardware.fingerprint.FingerprintManager;
++import android.os.Handler;
++import android.os.Vibrator;
++import android.util.Log;
++import android.widget.TextView;
++
++import com.android.internal.R;
++
++/**
++ * Fingerprint unlock for the secure unlock screens (pattern, PIN,
++ * password), as on Android 6.0: while the screen is on, a swipe of an
++ * enrolled finger dismisses the keyguard. The pattern or password stays the
++ * fallback, and as on 6.0 it is required once after every boot before a
++ * finger may unlock.
++ */
++class KeyguardFingerprint {
++    private static final String TAG = "KeyguardFingerprint";
++    /** How long a hint stays before the screen's own text is restored. */
++    private static final long HINT_MS = 2000;
++    /** Retry after the service's lockout or an error, at most this often. */
++    private static final long RETRY_MS = 1000;
++
++    interface Host {
++        /** Show the screen's normal status text again. */
++        void restoreStatus();
++    }
++
++    private final Context mContext;
++    private final KeyguardScreenCallback mCallback;
++    private final FingerprintManager mFpm;
++    private final TextView mStatus;
++    private final Host mHost;
++    private final Handler mHandler = new Handler();
++    private boolean mListening;
++
++    /** Set once the pattern/PIN/password was entered since boot. */
++    private static boolean sCredentialEntered;
++
++    /** The screens call this when the user's credential unlocked them. */
++    static void noteCredentialEntered() {
++        sCredentialEntered = true;
++    }
++
++    KeyguardFingerprint(Context context, KeyguardScreenCallback callback,
++            TextView status, Host host) {
++        mContext = context;
++        mCallback = callback;
++        mStatus = status;
++        mHost = host;
++        mFpm = (FingerprintManager) context.getSystemService(Context.FINGERPRINT_SERVICE);
++    }
++
++    /** Whether swiping a finger unlocks (sensor present, a finger enrolled). */
++    boolean isUsable() {
++        return sCredentialEntered && mFpm != null && mFpm.isHardwareDetected() && mFpm.hasEnrolledFingerprints();
++    }
++
++    /** The line to show under the screen's instructions, or null. */
++    CharSequence getHint() {
++        return isUsable() ? mContext.getString(R.string.lockscreen_fingerprint_hint) : null;
++    }
++
++    /** Call from the screen's onResume(). */
++    void start() {
++        if (mListening || !isUsable()) {
++            return;
++        }
++        long lockout = mFpm.getLockoutRemaining();
++        if (lockout > 0) {
++            showHint(FingerprintManager.getErrorString(mContext,
++                    FingerprintManager.FINGERPRINT_ERROR_LOCKOUT));
++            mHandler.postDelayed(mRetry, lockout + RETRY_MS);
++            return;
++        }
++        mListening = true;
++        mFpm.authenticate(mAuthCallback, mHandler);
++        showHint(getHint());
++    }
++
++    /** Call from the screen's onPause() and cleanUp(). */
++    void stop() {
++        mHandler.removeCallbacks(mRetry);
++        mHandler.removeCallbacks(mRestore);
++        if (mListening) {
++            mListening = false;
++            mFpm.cancel();
++        }
++    }
++
++    private final Runnable mRetry = new Runnable() {
++        public void run() {
++            start();
++        }
++    };
++
++    private final Runnable mRestore = new Runnable() {
++        public void run() {
++            mHost.restoreStatus();
++        }
++    };
++
++    private void showHint(CharSequence text) {
++        if (mStatus == null || text == null) {
++            return;
++        }
++        mStatus.setText(text);
++        mHandler.removeCallbacks(mRestore);
++        mHandler.postDelayed(mRestore, HINT_MS);
++    }
++
++    private void vibrate() {
++        Vibrator v = (Vibrator) mContext.getSystemService(Context.VIBRATOR_SERVICE);
++        if (v != null) {
++            v.vibrate(new long[] { 0, 30, 100, 30 }, -1);
++        }
++    }
++
++    private final FingerprintManager.AuthenticationCallback mAuthCallback =
++            new FingerprintManager.AuthenticationCallback() {
++        @Override
++        public void onAuthenticationSucceeded(int fingerId) {
++            mListening = false;
++            Log.d(TAG, "Unlocked by finger " + fingerId);
++            mCallback.keyguardDone(true);
++            mCallback.reportSuccessfulUnlockAttempt();
++        }
++
++        @Override
++        public void onAuthenticationFailed() {
++            mCallback.pokeWakelock();
++            vibrate();
++            showHint(mContext.getString(R.string.lockscreen_fingerprint_not_recognized));
++        }
++
++        @Override
++        public void onAuthenticationHelp(int helpCode, CharSequence helpString) {
++            mCallback.pokeWakelock();
++            showHint(helpString);
++        }
++
++        @Override
++        public void onAuthenticationError(int errorCode, CharSequence errString) {
++            mListening = false;
++            if (errorCode == FingerprintManager.FINGERPRINT_ERROR_CANCELED) {
++                return;
++            }
++            Log.w(TAG, "Fingerprint error " + errorCode);
++            showHint(errString);
++            // Lockout ends after a while; other errors are retried once.
++            long delay = errorCode == FingerprintManager.FINGERPRINT_ERROR_LOCKOUT
++                    ? mFpm.getLockoutRemaining() + RETRY_MS : RETRY_MS * 3;
++            mHandler.postDelayed(mRetry, delay);
++        }
++    };
++}
+diff --git a/policy/src/com/android/internal/policy/impl/PasswordUnlockScreen.java b/policy/src/com/android/internal/policy/impl/PasswordUnlockScreen.java
+index 76aef9e30..e36ad4450 100644
+--- a/policy/src/com/android/internal/policy/impl/PasswordUnlockScreen.java
++++ b/policy/src/com/android/internal/policy/impl/PasswordUnlockScreen.java
+@@ -65,6 +65,8 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+     private CountDownTimer mCountdownTimer;
+     private TextView mTitle;
+     private boolean mQuickUnlockScreen;
++    private KeyguardFingerprint mFingerprint;
++    private CharSequence mTitleText;
+ 
+     // To avoid accidental lockout due to events while the device in in the pocket, ignore
+     // any passwords with length less than or equal to this length.
+@@ -103,6 +105,15 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+         mEmergencyCallButton.setOnClickListener(this);
+         mLockPatternUtils.updateEmergencyCallButtonState(mEmergencyCallButton);
+         mTitle = (TextView) findViewById(R.id.enter_password_label);
++        mTitleText = mTitle != null ? mTitle.getText() : null;
++        mFingerprint = new KeyguardFingerprint(context, callback, mTitle,
++                new KeyguardFingerprint.Host() {
++                    public void restoreStatus() {
++                        if (mTitle != null) {
++                            mTitle.setText(mTitleText);
++                        }
++                    }
++                });
+ 
+         mKeyboardHelper = new PasswordEntryKeyboardHelper(context, mKeyboardView, this);
+         mKeyboardHelper.setKeyboardMode(isAlpha ? PasswordEntryKeyboardHelper.KEYBOARD_MODE_ALPHA
+@@ -130,6 +141,7 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+                     mCallback.pokeWakelock();
+                     String entry = mPasswordEntry.getText().toString();
+                     if (mLockPatternUtils.checkPassword(entry)) {
++                        KeyguardFingerprint.noteCredentialEntered();
+                         mCallback.keyguardDone(true);
+                         mCallback.reportSuccessfulUnlockAttempt();
+                     }
+@@ -152,7 +164,7 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+ 
+     /** {@inheritDoc} */
+     public void onPause() {
+-
++        mFingerprint.stop();
+     }
+ 
+     /** {@inheritDoc} */
+@@ -167,10 +179,13 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+         if (deadline != 0) {
+             handleAttemptLockout(deadline);
+         }
++
++        mFingerprint.start();
+     }
+ 
+     /** {@inheritDoc} */
+     public void cleanUp() {
++        mFingerprint.stop();
+         mUpdateMonitor.removeCallback(this);
+     }
+ 
+@@ -184,6 +199,7 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+     private void verifyPasswordAndUnlock() {
+         String entry = mPasswordEntry.getText().toString();
+         if (mLockPatternUtils.checkPassword(entry)) {
++            KeyguardFingerprint.noteCredentialEntered();
+             mCallback.keyguardDone(true);
+             mCallback.reportSuccessfulUnlockAttempt();
+         } else if (entry.length() > MINIMUM_PASSWORD_LENGTH_BEFORE_REPORT ) {
+diff --git a/policy/src/com/android/internal/policy/impl/PatternUnlockScreen.java b/policy/src/com/android/internal/policy/impl/PatternUnlockScreen.java
+index 7be43f779..ea188033e 100644
+--- a/policy/src/com/android/internal/policy/impl/PatternUnlockScreen.java
++++ b/policy/src/com/android/internal/policy/impl/PatternUnlockScreen.java
+@@ -78,6 +78,7 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+     private LockPatternUtils mLockPatternUtils;
+     private KeyguardUpdateMonitor mUpdateMonitor;
+     private KeyguardScreenCallback mCallback;
++    private KeyguardFingerprint mFingerprint;
+ 
+     /**
+      * whether there is a fallback option available when the pattern is forgotten.
+@@ -215,6 +216,12 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+         refreshTimeAndDateDisplay();
+ 
+         mStatus1 = (TextView) findViewById(R.id.status1);
++        mFingerprint = new KeyguardFingerprint(context, callback, mStatus1,
++                new KeyguardFingerprint.Host() {
++                    public void restoreStatus() {
++                        updateStatusLines();
++                    }
++                });
+         mStatusSep = (TextView) findViewById(R.id.statusSep);
+         mStatus2 = (TextView) findViewById(R.id.status2);
+ 
+@@ -574,6 +581,7 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+             mCountdownTimer.cancel();
+             mCountdownTimer = null;
+         }
++        mFingerprint.stop();
+     }
+ 
+     /** {@inheritDoc} */
+@@ -607,10 +615,13 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+         }
+ 
+         refreshEmergencyButtonText();
++
++        mFingerprint.start();
+     }
+ 
+     /** {@inheritDoc} */
+     public void cleanUp() {
++        mFingerprint.stop();
+         mUpdateMonitor.removeCallback(this);
+         mLockPatternUtils = null;
+         mUpdateMonitor = null;
+@@ -653,6 +664,7 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+                         .setDisplayMode(LockPatternView.DisplayMode.Correct);
+                 mInstructions = "";
+                 updateStatusLines();
++                KeyguardFingerprint.noteCredentialEntered();
+                 mCallback.keyguardDone(true);
+                 mCallback.reportSuccessfulUnlockAttempt();
+             } else {

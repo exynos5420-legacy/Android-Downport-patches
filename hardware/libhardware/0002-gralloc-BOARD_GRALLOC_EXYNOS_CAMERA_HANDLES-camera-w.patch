@@ -1,7 +1,7 @@
 From c14a9240e0dcc0b0a75f2134012d0a5c7ad0537f Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 19:13:48 +0100
-Subject: [PATCH 2/3] gralloc: BOARD_GRALLOC_EXYNOS_CAMERA_HANDLES (camera
+Subject: [PATCH 2/4] gralloc: BOARD_GRALLOC_EXYNOS_CAMERA_HANDLES (camera
  wrapper buffers)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

@@ -1,7 +1,7 @@
 From 912e8989358ae594962f2cc17232a959ee4da233 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Sat, 12 Dec 2026 03:40:36 +0100
-Subject: [PATCH 10/11] ANativeWindow: KitKat ABI under ANW_FENCE_COMPAT
+Subject: [PATCH 10/13] ANativeWindow: KitKat ABI under ANW_FENCE_COMPAT
  (KitKat Mali EGL)
 
 - three fence slots (dequeue/queue/cancel with fence fds) after
