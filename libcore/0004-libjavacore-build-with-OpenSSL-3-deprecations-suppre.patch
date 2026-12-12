@@ -1,0 +1,93 @@
+From bea77f28ac8aa65ccbc727feb9a98dd5373e4389 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:59:05 +0100
+Subject: [PATCH 4/4] libjavacore: build with OpenSSL 3 deprecations
+ suppressed, drop unused helpers
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ib0ae510cd06bddab4229fca6ad04fb639de6479c
+---
+ NativeCode.mk                                 |  2 ++
+ ...armony_xnet_provider_jsse_NativeCrypto.cpp | 34 ++-----------------
+ 2 files changed, 5 insertions(+), 31 deletions(-)
+
+diff --git a/NativeCode.mk b/NativeCode.mk
+index 1e7c4f45e..d3eba5a8d 100644
+--- a/NativeCode.mk
++++ b/NativeCode.mk
+@@ -79,6 +79,8 @@ core_c_includes := $(sort libcore/include $(LOCAL_C_INCLUDES) $(JNI_H_INCLUDE))
+ core_shared_libraries := $(sort $(LOCAL_SHARED_LIBRARIES))
+ core_static_libraries := $(sort $(LOCAL_STATIC_LIBRARIES))
+ core_cflags := -fvisibility=hidden -fvisibility-inlines-hidden
++# OpenSSL 3: the RSA/DSA/DH/EC_KEY-level API libjavacore uses is deprecated
++core_cflags += -DOPENSSL_SUPPRESS_DEPRECATED
+ core_cflags += '-DGCC_HIDDEN=__attribute__((visibility("hidden")))'
+ 
+ 
+diff --git a/luni/src/main/native/org_apache_harmony_xnet_provider_jsse_NativeCrypto.cpp b/luni/src/main/native/org_apache_harmony_xnet_provider_jsse_NativeCrypto.cpp
+index 1943c812f..6e921bae4 100644
+--- a/luni/src/main/native/org_apache_harmony_xnet_provider_jsse_NativeCrypto.cpp
++++ b/luni/src/main/native/org_apache_harmony_xnet_provider_jsse_NativeCrypto.cpp
+@@ -442,7 +442,8 @@ static BIGNUM* arrayToBignum(JNIEnv* env, jbyteArray source) {
+ 
+ static MUTEX_TYPE* mutex_buf = NULL;
+ 
+-static void locking_function(int mode, int n, const char*, int) {
++// unused with OpenSSL 3, which locks internally (the setters are no-ops)
++static void __attribute__ ((unused)) locking_function(int mode, int n, const char*, int) {
+     if (mode & CRYPTO_LOCK) {
+         MUTEX_LOCK(mutex_buf[n]);
+     } else {
+@@ -450,7 +451,7 @@ static void locking_function(int mode, int n, const char*, int) {
+     }
+ }
+ 
+-static unsigned long id_function(void) {
++static unsigned long __attribute__ ((unused)) id_function(void) {
+     return ((unsigned long)THREAD_ID);
+ }
+ 
+@@ -1528,26 +1529,6 @@ static int client_cert_cb(SSL* ssl, X509** x509Out, EVP_PKEY** pkeyOut) {
+     return result;
+ }
+ 
+-static RSA* rsaGenerateKey(int keylength) {
+-    Unique_BIGNUM bn(BN_new());
+-    if (bn.get() == NULL) {
+-        return NULL;
+-    }
+-    int setWordResult = BN_set_word(bn.get(), RSA_F4);
+-    if (setWordResult != 1) {
+-        return NULL;
+-    }
+-    Unique_RSA rsa(RSA_new());
+-    if (rsa.get() == NULL) {
+-        return NULL;
+-    }
+-    int generateResult = RSA_generate_key_ex(rsa.get(), keylength, bn.get(), NULL);
+-    if (generateResult != 1) {
+-        return NULL;
+-    }
+-    return rsa.release();
+-}
+-
+ /**
+  * Call back to ask for an ephemeral RSA key for SSL_RSA_EXPORT_WITH_RC4_40_MD5 (aka EXP-RC4-MD5)
+  */
+@@ -1596,15 +1577,6 @@ static DH* tmp_dh_callback(SSL* ssl __attribute__ ((unused)),
+     return tmp_dh;
+ }
+ 
+-static EC_KEY* ecGenerateKey(int keylength __attribute__ ((unused))) {
+-    // TODO selected curve based on keylength
+-    Unique_EC_KEY ec(EC_KEY_new_by_curve_name(NID_X9_62_prime256v1));
+-    if (ec.get() == NULL) {
+-        return NULL;
+-    }
+-    return ec.release();
+-}
+-
+ /**
+  * Call back to ask for an ephemeral EC key for TLS_ECDHE_* cipher suites
+  */

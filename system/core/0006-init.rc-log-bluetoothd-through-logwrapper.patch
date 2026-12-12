@@ -1,0 +1,29 @@
+From 322191724f03966cc8db522abefc3c5cd8b3b545 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 14:52:07 +0100
+Subject: [PATCH 6/6] init.rc: log bluetoothd through logwrapper
+
+bionic's syslog writes to /dev/log, which Android doesn't have, so
+bluez's messages (errors included) were lost; with -n bluetoothd also
+prints them to stderr, which logwrapper sends to logcat.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I83f51cd892cf0cc2809b905e4a054f3a7a5aa97a
+---
+ rootdir/init.rc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/rootdir/init.rc b/rootdir/init.rc
+index 83df6f4..860e95a 100644
+--- a/rootdir/init.rc
++++ b/rootdir/init.rc
+@@ -474,7 +474,7 @@ service dbus /system/bin/dbus-daemon --system --nofork
+     user bluetooth
+     group bluetooth net_bt_admin
+ 
+-service bluetoothd /system/bin/bluetoothd -n
++service bluetoothd /system/bin/logwrapper /system/bin/bluetoothd -n
+     class main
+     socket bluetooth stream 660 bluetooth bluetooth
+     socket dbus_bluetooth stream 660 bluetooth bluetooth

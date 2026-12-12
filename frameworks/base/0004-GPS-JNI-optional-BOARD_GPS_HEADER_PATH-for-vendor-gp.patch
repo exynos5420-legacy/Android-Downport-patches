@@ -1,0 +1,31 @@
+From 9e78256b86dd2a9997d8da77950c050292a354bc Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 07:01:33 +0100
+Subject: [PATCH 04/15] GPS JNI: optional BOARD_GPS_HEADER_PATH for vendor
+ gps.h layouts
+
+Samsung's KitKat GPS HAL adds a field to GpsSvInfo, which shifts the
+satellite list.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Id25240b05198d5cf1922d7e28f16eeff360e3fe7
+---
+ services/jni/Android.mk | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/services/jni/Android.mk b/services/jni/Android.mk
+index 222f78e33a..6ca43d7ebb 100644
+--- a/services/jni/Android.mk
++++ b/services/jni/Android.mk
+@@ -47,4 +47,10 @@ endif
+ 
+ LOCAL_MODULE:= libandroid_servers
+ 
++# Devices with a vendor GPS HAL built against a different gps.h (Samsung
++# KitKat GpsSvInfo layout) point this at their headers
++ifneq ($(BOARD_GPS_HEADER_PATH),)
++LOCAL_C_INCLUDES := $(BOARD_GPS_HEADER_PATH) $(LOCAL_C_INCLUDES)
++endif
++
+ include $(BUILD_SHARED_LIBRARY)

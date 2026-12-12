@@ -1,0 +1,50 @@
+From 8b12effdfe08deaca1bfa2d844905974eb618a5e Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 12:59:11 +0100
+Subject: [PATCH 06/15] chagalllteRIL: signal strength as int[];
+ ImageWallpaper: GL only with GLES2
+
+ICS ServiceStateTrackers cast the signal strength result to int[]; the
+phone process crashed on the SignalStrength object. SystemUI crashed
+initialising the GLES2 wallpaper on software GLES (ES 1.x).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I1123486c5cae325bfabb4b4c0388c8825c6772ba
+---
+ .../SystemUI/src/com/android/systemui/ImageWallpaper.java    | 4 +++-
+ .../java/com/android/internal/telephony/chagalllteRIL.java   | 5 +++--
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/ImageWallpaper.java b/packages/SystemUI/src/com/android/systemui/ImageWallpaper.java
+index 724679f38c..33cf3877d6 100644
+--- a/packages/SystemUI/src/com/android/systemui/ImageWallpaper.java
++++ b/packages/SystemUI/src/com/android/systemui/ImageWallpaper.java
+@@ -77,7 +77,9 @@ public class ImageWallpaper extends WallpaperService {
+                 WindowManager windowManager =
+                         (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                 Display display = windowManager.getDefaultDisplay();
+-                mIsHwAccelerated = ActivityManager.isHighEndGfx(display);
++                // GLES2 path only: software GLES (libagl) is GLES 1.x
++                mIsHwAccelerated = ActivityManager.isHighEndGfx(display)
++                        && SystemProperties.getInt("ro.opengles.version", 0) >= 0x20000;
+             }
+         }
+     }
+diff --git a/telephony/java/com/android/internal/telephony/chagalllteRIL.java b/telephony/java/com/android/internal/telephony/chagalllteRIL.java
+index 87d6724e33..fac0f78136 100644
+--- a/telephony/java/com/android/internal/telephony/chagalllteRIL.java
++++ b/telephony/java/com/android/internal/telephony/chagalllteRIL.java
+@@ -303,9 +303,10 @@ public class chagalllteRIL extends RIL {
+                     + " lteSignalStrength:" + lteSignalStrength + " lteRsrp:" + lteRsrp
+                     + " lteRsrq:" + lteRsrq + " lteRssnr:" + lteRssnr + " lteCqi:" + lteCqi);
+ 
+-        return new SignalStrength(gsmSignalStrength, gsmBitErrorRate, cdmaDbm, cdmaEcio,
++        /* ICS ServiceStateTrackers take the RIL v6 values as an int[12] */
++        return new int[] { gsmSignalStrength, gsmBitErrorRate, cdmaDbm, cdmaEcio,
+                 evdoDbm, evdoEcio, evdoSnr, lteSignalStrength, lteRsrp, lteRsrq,
+-                lteRssnr, lteCqi, true);
++                lteRssnr, lteCqi };
+     }
+ 
+     @Override

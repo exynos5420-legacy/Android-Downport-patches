@@ -1,0 +1,56 @@
+From 90ca2a4021c21b2d47d97582a61f49e197421cd5 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 12:52:22 +0100
+Subject: [PATCH 5/5] linker: PIE executables (JB backport)
+
+The main image's load bias comes from PT_PHDR (0 for ET_EXEC), so
+relocations, PT_DYNAMIC and write protection of a PIE executable use
+where the kernel actually mapped it. KitKat blob executables (gpsd,
+lpm) are PIE and crashed in the linker before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I0b549c8a7b89756b510943ed0e683d4f3191bce6
+---
+ linker/linker.c | 20 ++++++++++++++++----
+ 1 file changed, 16 insertions(+), 4 deletions(-)
+
+diff --git a/linker/linker.c b/linker/linker.c
+index a4bb25ba..7876395f 100644
+--- a/linker/linker.c
++++ b/linker/linker.c
+@@ -1789,10 +1789,10 @@ static int link_image(soinfo *si, unsigned wr_offset)
+                 if (!(phdr->p_flags & PF_W)) {
+                     unsigned _end;
+ 
+-                    if (phdr->p_vaddr < si->wrprotect_start)
+-                        si->wrprotect_start = phdr->p_vaddr;
+-                    _end = (((phdr->p_vaddr + phdr->p_memsz + PAGE_SIZE - 1) &
+-                             (~PAGE_MASK)));
++                    if (si->base + phdr->p_vaddr < si->wrprotect_start)
++                        si->wrprotect_start = si->base + phdr->p_vaddr;
++                    _end = (((si->base + phdr->p_vaddr + phdr->p_memsz +
++                              PAGE_SIZE - 1) & (~PAGE_MASK)));
+                     if (_end > si->wrprotect_end)
+                         si->wrprotect_end = _end;
+                 }
+@@ -2212,7 +2212,19 @@ unsigned __linker_init(unsigned **elfdata)
+         vecs += 2;
+     }
+ 
++    /* PIE executables (JB backport, KitKat blobs such as gpsd/lpm): the
++     * main image's load bias is where the kernel put its program headers
++     * minus their link address; 0 for a non-PIE (ET_EXEC) image. */
+     si->base = 0;
++    {
++        int i;
++        for (i = 0; i < si->phnum; i++) {
++            if (si->phdr[i].p_type == PT_PHDR) {
++                si->base = (unsigned) si->phdr - si->phdr[i].p_vaddr;
++                break;
++            }
++        }
++    }
+     si->dynamic = (unsigned *)-1;
+     si->wrprotect_start = 0xffffffff;
+     si->wrprotect_end = 0;

@@ -1,0 +1,62 @@
+From 5b3d86e8b3e42af50eadec456e9062e1b97af39d Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 14:10:24 +0100
+Subject: [PATCH 10/15] libui/libgui: answer MIN_UNDEQUEUED_BUFFERS and KitKat
+ query codes
+
+FramebufferNativeWindow didn't answer MIN_UNDEQUEUED_BUFFERS, so the
+KitKat Mali driver failed to create SurfaceFlinger's window surface
+(-EINVAL); with ANW_FENCE_COMPAT both windows also answer the KitKat
+CONSUMER_RUNNING_BEHIND and CONSUMER_USAGE_BITS queries.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I211f2f76b1b49ea20b5086507358679098ff1d9f
+---
+ libs/gui/SurfaceTextureClient.cpp   |  9 +++++++++
+ libs/ui/FramebufferNativeWindow.cpp | 12 ++++++++++++
+ 2 files changed, 21 insertions(+)
+
+diff --git a/libs/gui/SurfaceTextureClient.cpp b/libs/gui/SurfaceTextureClient.cpp
+index 03a971b324..8ca6fe9bf5 100644
+--- a/libs/gui/SurfaceTextureClient.cpp
++++ b/libs/gui/SurfaceTextureClient.cpp
+@@ -281,6 +281,15 @@ int SurfaceTextureClient::query(int what, int* value) const {
+ #else
+                 *value = mTransformHint;
+                 return NO_ERROR;
++#endif
++#if defined(ANW_FENCE_COMPAT) && !defined(QCOM_HARDWARE)
++            case NATIVE_WINDOW_CONSUMER_RUNNING_BEHIND_KK:
++                *value = 0;
++                return NO_ERROR;
++            case NATIVE_WINDOW_CONSUMER_USAGE_BITS_KK:
++                // composited by SurfaceFlinger
++                *value = GRALLOC_USAGE_HW_TEXTURE;
++                return NO_ERROR;
+ #endif
+         }
+     }
+diff --git a/libs/ui/FramebufferNativeWindow.cpp b/libs/ui/FramebufferNativeWindow.cpp
+index e8c37eab9c..e9c5a54708 100644
+--- a/libs/ui/FramebufferNativeWindow.cpp
++++ b/libs/ui/FramebufferNativeWindow.cpp
+@@ -368,6 +368,18 @@ int FramebufferNativeWindow::query(const ANativeWindow* window,
+         case NATIVE_WINDOW_TRANSFORM_HINT:
+             *value = 0;
+             return NO_ERROR;
++        case NATIVE_WINDOW_MIN_UNDEQUEUED_BUFFERS:
++            // one framebuffer is always on screen
++            *value = self->mNumBuffers > 1 ? self->mNumBuffers - 1 : 1;
++            return NO_ERROR;
++#if defined(ANW_FENCE_COMPAT) && !defined(QCOM_HARDWARE)
++        case NATIVE_WINDOW_CONSUMER_RUNNING_BEHIND_KK:
++            *value = 0;
++            return NO_ERROR;
++        case NATIVE_WINDOW_CONSUMER_USAGE_BITS_KK:
++            *value = GRALLOC_USAGE_HW_FB | GRALLOC_USAGE_HW_COMPOSER;
++            return NO_ERROR;
++#endif
+     }
+     *value = 0;
+     return BAD_VALUE;

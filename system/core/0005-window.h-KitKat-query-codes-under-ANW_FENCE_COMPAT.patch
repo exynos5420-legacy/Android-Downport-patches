@@ -1,0 +1,27 @@
+From 4a24d4304f7b096f2fd515faabfa14dfa9e86c5e Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 14:10:24 +0100
+Subject: [PATCH 5/6] window.h: KitKat query codes under ANW_FENCE_COMPAT
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ic5b415429e60d0435b3ba505b3fe9c4ee0df0988
+---
+ include/system/window.h | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/include/system/window.h b/include/system/window.h
+index 73f8c0a..c3c0212 100644
+--- a/include/system/window.h
++++ b/include/system/window.h
+@@ -27,6 +27,10 @@
+ #endif
+ 
+ #ifdef ANW_FENCE_COMPAT
++/* KitKat query() codes asked by KitKat vendor EGL drivers */
++#define NATIVE_WINDOW_CONSUMER_RUNNING_BEHIND_KK 9
++#define NATIVE_WINDOW_CONSUMER_USAGE_BITS_KK 10
++
+ /* BOARD_USES_ANW_FENCE_COMPAT: KitKat fence entry points for vendor EGL */
+ #include <errno.h>
+ #include <unistd.h>

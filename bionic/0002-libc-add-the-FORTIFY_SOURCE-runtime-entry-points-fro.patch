@@ -1,0 +1,225 @@
+From 9e9c7e93fc54f16cb24d35289f7b5ce4634c6229 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:01:08 +0100
+Subject: [PATCH 2/5] libc: add the FORTIFY_SOURCE runtime entry points from
+ JB/KK
+
+Vendor blobs built against newer bionic import __*_chk functions.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I33f6c73b5cdf295b950aa8355d5c8787272251b3
+---
+ libc/Android.mk             |   1 +
+ libc/bionic/__fortify_chk.c | 190 ++++++++++++++++++++++++++++++++++++
+ 2 files changed, 191 insertions(+)
+ create mode 100644 libc/bionic/__fortify_chk.c
+
+diff --git a/libc/Android.mk b/libc/Android.mk
+index ae540046..bff636fc 100644
+--- a/libc/Android.mk
++++ b/libc/Android.mk
+@@ -249,6 +249,7 @@ libc_common_src_files := \
+ 	tzcode/strftime.c \
+ 	tzcode/strptime.c \
+ 	bionic/__set_errno.c \
++	bionic/__fortify_chk.c \
+ 	bionic/cpuacct.c \
+ 	bionic/arc4random.c \
+ 	bionic/basename.c \
+diff --git a/libc/bionic/__fortify_chk.c b/libc/bionic/__fortify_chk.c
+new file mode 100644
+index 00000000..cec25973
+--- /dev/null
++++ b/libc/bionic/__fortify_chk.c
+@@ -0,0 +1,190 @@
++/*
++ * Copyright (C) 2012 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++/*
++ * FORTIFY_SOURCE runtime checks from JB/KK bionic. ICS bionic does not
++ * build with _FORTIFY_SOURCE itself, but binaries built against newer
++ * bionic (vendor blobs) import these entry points.
++ */
++
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/types.h>
++#include <sys/stat.h>
++#include "logd.h"
++
++static void __fortify_chk_fail(const char *msg)
++{
++    __libc_android_log_print(ANDROID_LOG_FATAL, "libc",
++            "FORTIFY_SOURCE: %s. Calling abort().", msg);
++    abort();
++}
++
++void *__memcpy_chk(void *dest, const void *src, size_t copy_amount,
++        size_t dest_len)
++{
++    if (copy_amount > dest_len)
++        __fortify_chk_fail("memcpy buffer overflow");
++    return memcpy(dest, src, copy_amount);
++}
++
++void *__memmove_chk(void *dest, const void *src, size_t len, size_t dest_len)
++{
++    if (len > dest_len)
++        __fortify_chk_fail("memmove buffer overflow");
++    return memmove(dest, src, len);
++}
++
++void *__memset_chk(void *dest, int c, size_t n, size_t dest_len)
++{
++    if (n > dest_len)
++        __fortify_chk_fail("memset buffer overflow");
++    return memset(dest, c, n);
++}
++
++size_t __strlen_chk(const char *s, size_t s_len)
++{
++    size_t ret = strlen(s);
++    if (ret >= s_len)
++        __fortify_chk_fail("strlen read overflow");
++    return ret;
++}
++
++char *__strcpy_chk(char *dest, const char *src, size_t dest_len)
++{
++    size_t src_len = strlen(src) + 1;
++    if (src_len > dest_len)
++        __fortify_chk_fail("strcpy buffer overflow");
++    return strcpy(dest, src);
++}
++
++char *__strncpy_chk(char *dest, const char *src, size_t len, size_t dest_len)
++{
++    if (len > dest_len)
++        __fortify_chk_fail("strncpy buffer overflow");
++    return strncpy(dest, src, len);
++}
++
++char *__strcat_chk(char *dest, const char *src, size_t dest_buf_size)
++{
++    size_t dest_len = __strlen_chk(dest, dest_buf_size);
++    size_t src_len = strlen(src);
++    if (src_len >= dest_buf_size - dest_len)
++        __fortify_chk_fail("strcat buffer overflow");
++    return strcat(dest, src);
++}
++
++char *__strncat_chk(char *dest, const char *src, size_t len,
++        size_t dest_buf_size)
++{
++    size_t dest_len = __strlen_chk(dest, dest_buf_size);
++    size_t src_len = strnlen(src, len);
++    if (src_len >= dest_buf_size - dest_len)
++        __fortify_chk_fail("strncat buffer overflow");
++    return strncat(dest, src, len);
++}
++
++char *__strchr_chk(const char *s, int c, size_t s_len)
++{
++    char *p = strchr(s, c);
++    if (p == NULL && strlen(s) >= s_len)
++        __fortify_chk_fail("strchr read overflow");
++    return p;
++}
++
++char *__strrchr_chk(const char *s, int c, size_t s_len)
++{
++    if (strlen(s) >= s_len)
++        __fortify_chk_fail("strrchr read overflow");
++    return strrchr(s, c);
++}
++
++size_t __strlcpy_chk(char *dest, const char *src, size_t supplied_size,
++        size_t dest_len)
++{
++    if (supplied_size > dest_len)
++        __fortify_chk_fail("strlcpy buffer overflow");
++    return strlcpy(dest, src, supplied_size);
++}
++
++size_t __strlcat_chk(char *dest, const char *src, size_t supplied_size,
++        size_t dest_len)
++{
++    if (supplied_size > dest_len)
++        __fortify_chk_fail("strlcat buffer overflow");
++    return strlcat(dest, src, supplied_size);
++}
++
++int __vsnprintf_chk(char *dest, size_t supplied_size, int flags,
++        size_t dest_len_from_compiler, const char *format, va_list va)
++{
++    if (supplied_size > dest_len_from_compiler)
++        __fortify_chk_fail("vsnprintf buffer overflow");
++    return vsnprintf(dest, supplied_size, format, va);
++}
++
++int __snprintf_chk(char *dest, size_t supplied_size, int flags,
++        size_t dest_len_from_compiler, const char *format, ...)
++{
++    va_list va;
++    int result;
++    va_start(va, format);
++    result = __vsnprintf_chk(dest, supplied_size, flags,
++            dest_len_from_compiler, format, va);
++    va_end(va);
++    return result;
++}
++
++int __vsprintf_chk(char *dest, int flags, size_t dest_len_from_compiler,
++        const char *format, va_list va)
++{
++    int result = vsnprintf(dest, dest_len_from_compiler, format, va);
++    if ((size_t) result >= dest_len_from_compiler)
++        __fortify_chk_fail("vsprintf buffer overflow");
++    return result;
++}
++
++int __sprintf_chk(char *dest, int flags, size_t dest_len_from_compiler,
++        const char *format, ...)
++{
++    va_list va;
++    int result;
++    va_start(va, format);
++    result = __vsprintf_chk(dest, flags, dest_len_from_compiler, format, va);
++    va_end(va);
++    return result;
++}
++
++mode_t __umask_chk(mode_t mode)
++{
++    if ((mode & 0777) != mode)
++        __fortify_chk_fail("umask called with invalid mask");
++    return umask(mode);
++}

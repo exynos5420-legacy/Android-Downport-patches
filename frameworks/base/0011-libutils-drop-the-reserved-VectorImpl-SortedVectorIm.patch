@@ -1,0 +1,97 @@
+From b516ab2877dc4bdaf47cb4e69170c67bba21c0c8 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 14:49:09 +0100
+Subject: [PATCH 11/15] libutils: drop the reserved VectorImpl/SortedVectorImpl
+ virtuals
+
+KitKat removed the eight reserved virtuals of VectorImpl and of
+SortedVectorImpl, so KitKat binaries that instantiate Vector/SortedVector
+inline (e.g. CameraParameters in the KitKat camera HAL) have do_compare
+right after do_move_backward. ICS libutils called do_compare eight slots
+further on, past the end of those vtables: mediaserver crashed in
+CameraParameters::unflatten when the camera app set parameters. All
+vendor libraries here are KitKat's and everything else is built from
+source, so use KitKat's layout.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I3b0d4772d21d3bdb427c5b4c37fef3242f9449a1
+---
+ include/utils/VectorImpl.h | 22 ++++------------------
+ libs/utils/VectorImpl.cpp  | 16 ----------------
+ 2 files changed, 4 insertions(+), 34 deletions(-)
+
+diff --git a/include/utils/VectorImpl.h b/include/utils/VectorImpl.h
+index c4ec2ff97f..f9687239d4 100644
+--- a/include/utils/VectorImpl.h
++++ b/include/utils/VectorImpl.h
+@@ -105,15 +105,8 @@ protected:
+     virtual void            do_move_forward(void* dest, const void* from, size_t num) const = 0;
+     virtual void            do_move_backward(void* dest, const void* from, size_t num) const = 0;
+ 
+-    // take care of FBC...
+-    virtual void            reservedVectorImpl1();
+-    virtual void            reservedVectorImpl2();
+-    virtual void            reservedVectorImpl3();
+-    virtual void            reservedVectorImpl4();
+-    virtual void            reservedVectorImpl5();
+-    virtual void            reservedVectorImpl6();
+-    virtual void            reservedVectorImpl7();
+-    virtual void            reservedVectorImpl8();
++    // no reserved virtuals: KitKat's vtable layout, which the KitKat
++    // vendor libraries' inline Vector/SortedVector instances use
+     
+ private:
+         void* _grow(size_t where, size_t amount);
+@@ -165,15 +158,8 @@ public:
+ protected:
+     virtual int             do_compare(const void* lhs, const void* rhs) const = 0;
+ 
+-    // take care of FBC...
+-    virtual void            reservedSortedVectorImpl1();
+-    virtual void            reservedSortedVectorImpl2();
+-    virtual void            reservedSortedVectorImpl3();
+-    virtual void            reservedSortedVectorImpl4();
+-    virtual void            reservedSortedVectorImpl5();
+-    virtual void            reservedSortedVectorImpl6();
+-    virtual void            reservedSortedVectorImpl7();
+-    virtual void            reservedSortedVectorImpl8();
++    // no reserved virtuals: KitKat's vtable layout, which the KitKat
++    // vendor libraries' inline Vector/SortedVector instances use
+ 
+ private:
+             ssize_t         _indexOrderOf(const void* item, size_t* order = 0) const;
+diff --git a/libs/utils/VectorImpl.cpp b/libs/utils/VectorImpl.cpp
+index bfb37a60d7..88e6c789e1 100644
+--- a/libs/utils/VectorImpl.cpp
++++ b/libs/utils/VectorImpl.cpp
+@@ -484,14 +484,6 @@ void VectorImpl::_do_move_backward(void* dest, const void* from, size_t num) con
+     do_move_backward(dest, from, num);
+ }
+ 
+-void VectorImpl::reservedVectorImpl1() { }
+-void VectorImpl::reservedVectorImpl2() { }
+-void VectorImpl::reservedVectorImpl3() { }
+-void VectorImpl::reservedVectorImpl4() { }
+-void VectorImpl::reservedVectorImpl5() { }
+-void VectorImpl::reservedVectorImpl6() { }
+-void VectorImpl::reservedVectorImpl7() { }
+-void VectorImpl::reservedVectorImpl8() { }
+ 
+ /*****************************************************************************/
+ 
+@@ -608,14 +600,6 @@ ssize_t SortedVectorImpl::remove(const void* item)
+     return i;
+ }
+ 
+-void SortedVectorImpl::reservedSortedVectorImpl1() { };
+-void SortedVectorImpl::reservedSortedVectorImpl2() { };
+-void SortedVectorImpl::reservedSortedVectorImpl3() { };
+-void SortedVectorImpl::reservedSortedVectorImpl4() { };
+-void SortedVectorImpl::reservedSortedVectorImpl5() { };
+-void SortedVectorImpl::reservedSortedVectorImpl6() { };
+-void SortedVectorImpl::reservedSortedVectorImpl7() { };
+-void SortedVectorImpl::reservedSortedVectorImpl8() { };
+ 
+ 
+ /*****************************************************************************/

@@ -1,0 +1,29 @@
+From 777dc470b53ffa343fcb5c4cb86f081243dd85df Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 05:56:51 +0100
+Subject: [PATCH 1/3] pathmap: add audio-effects, audio-utils and audio-route
+ include paths
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I37464d97b0c5f2dded73922fc79ee459c495bb4b
+---
+ core/pathmap.mk | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/core/pathmap.mk b/core/pathmap.mk
+index 60fbfd2d..0d49795f 100644
+--- a/core/pathmap.mk
++++ b/core/pathmap.mk
+@@ -49,7 +49,10 @@ pathmap_INCL := \
+     mkbootimg:system/core/mkbootimg \
+     recovery:bootable/recovery \
+     system-core:system/core/include \
+-    speex:external/speex/include
++    speex:external/speex/include \
++    audio-effects:system/media/audio_effects/include \
++    audio-utils:system/media/audio_utils/include \
++    audio-route:system/media/audio_route/include
+ 
+ #
+ # Returns the path to the requested module's include directory,

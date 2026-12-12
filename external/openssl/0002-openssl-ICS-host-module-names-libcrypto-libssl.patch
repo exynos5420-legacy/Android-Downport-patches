@@ -1,0 +1,59 @@
+From c6cefe95525f16866100f9b616899b3951c1f5d6 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:40:36 +0100
+Subject: [PATCH 2/3] openssl: ICS host module names (libcrypto/libssl)
+
+ICS host dalvik and libjavacore-host link the host libraries by the
+target names; KitKat renamed them to *-host.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I485c76aae9435990b2694c13d37398135cb05d27
+---
+ Apps.mk   | 2 +-
+ Crypto.mk | 2 +-
+ Ssl.mk    | 4 ++--
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/Apps.mk b/Apps.mk
+index 0acf046..385c79a 100644
+--- a/Apps.mk
++++ b/Apps.mk
+@@ -25,7 +25,7 @@ include $(CLEAR_VARS)
+ LOCAL_MODULE:= openssl
+ LOCAL_MODULE_TAGS := optional
+ LOCAL_SRC_FILES := $(host_src_files)
+-LOCAL_SHARED_LIBRARIES := libssl-host libcrypto-host
++LOCAL_SHARED_LIBRARIES := libssl libcrypto
+ LOCAL_C_INCLUDES := $(host_c_includes)
+ LOCAL_CFLAGS := $(host_c_flags)
+ LOCAL_ADDITIONAL_DEPENDENCIES := $(local_additional_dependencies)
+diff --git a/Crypto.mk b/Crypto.mk
+index 7bb313b..522ee62 100644
+--- a/Crypto.mk
++++ b/Crypto.mk
+@@ -65,7 +65,7 @@ LOCAL_CFLAGS += $(host_c_flags) -DPURIFY
+ LOCAL_C_INCLUDES += $(host_c_includes)
+ LOCAL_LDLIBS += -ldl
+ LOCAL_MODULE_TAGS := optional
+-LOCAL_MODULE:= libcrypto-host
++LOCAL_MODULE:= libcrypto
+ LOCAL_ADDITIONAL_DEPENDENCIES := $(local_additional_dependencies)
+ include $(BUILD_HOST_SHARED_LIBRARY)
+ 
+diff --git a/Ssl.mk b/Ssl.mk
+index 47ccf14..d7e1204 100644
+--- a/Ssl.mk
++++ b/Ssl.mk
+@@ -59,9 +59,9 @@ include $(LOCAL_PATH)/android-config.mk
+ LOCAL_SRC_FILES += $(host_src_files)
+ LOCAL_CFLAGS += $(host_c_flags)
+ LOCAL_C_INCLUDES += $(host_c_includes)
+-LOCAL_SHARED_LIBRARIES += libcrypto-host $(log_shared_libraries)
++LOCAL_SHARED_LIBRARIES += libcrypto $(log_shared_libraries)
+ LOCAL_MODULE_TAGS := optional
+-LOCAL_MODULE:= libssl-host
++LOCAL_MODULE:= libssl
+ LOCAL_ADDITIONAL_DEPENDENCIES := $(local_additional_dependencies)
+ include $(BUILD_HOST_SHARED_LIBRARY)
+ 

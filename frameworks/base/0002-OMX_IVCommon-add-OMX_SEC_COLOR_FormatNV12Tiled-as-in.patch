@@ -1,0 +1,25 @@
+From cfc0086e8be98917d5aff74dd16f1479420c6c54 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:17:56 +0100
+Subject: [PATCH 02/15] OMX_IVCommon: add OMX_SEC_COLOR_FormatNV12Tiled (as in
+ CM11)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I15900d91a072d7a2358a7bf396d51d4ec15176fa
+---
+ include/media/stagefright/openmax/OMX_IVCommon.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/include/media/stagefright/openmax/OMX_IVCommon.h b/include/media/stagefright/openmax/OMX_IVCommon.h
+index 7391e56972..a7add87dd4 100644
+--- a/include/media/stagefright/openmax/OMX_IVCommon.h
++++ b/include/media/stagefright/openmax/OMX_IVCommon.h
+@@ -161,6 +161,7 @@ typedef enum OMX_COLOR_FORMATTYPE {
+ #ifndef QCOM_HARDWARE
+     OMX_QCOM_COLOR_FormatYVU420SemiPlanar = 0x7FA30C00,
+ #endif
++    OMX_SEC_COLOR_FormatNV12Tiled = 0x7FC00002,
+     OMX_COLOR_FormatMax = 0x7FFFFFFF
+ } OMX_COLOR_FORMATTYPE;
+ 

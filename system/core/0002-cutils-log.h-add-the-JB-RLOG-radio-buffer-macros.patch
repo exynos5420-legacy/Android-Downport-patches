@@ -1,0 +1,34 @@
+From d96d6e510583fd9bd8bb9ae3e33ad93e100e68a8 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:15:55 +0100
+Subject: [PATCH 2/6] cutils/log.h: add the JB RLOG* radio buffer macros
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I561c7f71de1077d6a663d0318a40d5861dbba48c
+---
+ include/cutils/log.h | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/include/cutils/log.h b/include/cutils/log.h
+index 3683501..db6b59d 100644
+--- a/include/cutils/log.h
++++ b/include/cutils/log.h
+@@ -531,4 +531,17 @@ int __android_log_buf_print(int bufID, int prio, const char *tag, const char *fm
+ #define SLOGE LOGE
+ #endif
+ 
++/* JB/KK radio log buffer macros, used by the KK libril/rild */
++#ifndef RLOGV
++#if LOG_NDEBUG
++#define RLOGV(...)   ((void)0)
++#else
++#define RLOGV(...) ((void)__android_log_buf_print(LOG_ID_RADIO, ANDROID_LOG_VERBOSE, LOG_TAG, __VA_ARGS__))
++#endif
++#define RLOGD(...) ((void)__android_log_buf_print(LOG_ID_RADIO, ANDROID_LOG_DEBUG, LOG_TAG, __VA_ARGS__))
++#define RLOGI(...) ((void)__android_log_buf_print(LOG_ID_RADIO, ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__))
++#define RLOGW(...) ((void)__android_log_buf_print(LOG_ID_RADIO, ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__))
++#define RLOGE(...) ((void)__android_log_buf_print(LOG_ID_RADIO, ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__))
++#endif
++
+ #endif // _LIBS_CUTILS_LOG_H

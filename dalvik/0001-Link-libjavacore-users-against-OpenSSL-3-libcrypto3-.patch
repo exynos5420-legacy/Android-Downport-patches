@@ -1,0 +1,87 @@
+From db9a9569e5f5a3501b3c9847523a87b285141a86 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:45:00 +0100
+Subject: [PATCH 1/2] Link libjavacore users against OpenSSL 3
+ (libcrypto3/libssl3)
+
+libjavacore's SSL and BigInteger natives now use OpenSSL 3.5 for TLS
+1.3; dalvik itself does not use OpenSSL.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ic4bcf48378c5fcd4497539660b7dfe79524a1b70
+---
+ dalvikvm/Android.mk        | 4 ++--
+ dexopt/Android.mk          | 4 ++--
+ libnativehelper/Android.mk | 4 ++--
+ vm/Android.mk              | 2 +-
+ 4 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/dalvikvm/Android.mk b/dalvikvm/Android.mk
+index 734f6f55b..43ebf314e 100644
+--- a/dalvikvm/Android.mk
++++ b/dalvikvm/Android.mk
+@@ -38,7 +38,7 @@ LOCAL_C_INCLUDES := $(dalvikvm_c_includes)
+ 
+ LOCAL_SHARED_LIBRARIES := \
+     libdvm \
+-    libssl \
++    libssl3 \
+     libz
+ 
+ LOCAL_MODULE_TAGS := optional
+@@ -64,7 +64,7 @@ ifeq ($(WITH_HOST_DALVIK),true)
+         LOCAL_LDLIBS := -lffi -lssl -lcrypto -lz
+     else
+         LOCAL_LDLIBS += -ldl -lpthread
+-        LOCAL_SHARED_LIBRARIES += libdvm libcrypto libicuuc libicui18n libssl
++        LOCAL_SHARED_LIBRARIES += libdvm libcrypto3 libicuuc libicui18n libssl3
+     endif
+ 
+     LOCAL_MODULE_TAGS := optional
+diff --git a/dexopt/Android.mk b/dexopt/Android.mk
+index d4831d10f..727958ad1 100644
+--- a/dexopt/Android.mk
++++ b/dexopt/Android.mk
+@@ -28,9 +28,9 @@ local_c_includes := \
+ 		$(JNI_H_INCLUDE)
+ 
+ local_shared_libraries := \
+-		libssl \
++		libssl3 \
+ 		libdvm \
+-		libcrypto \
++		libcrypto3 \
+ 		libicuuc \
+ 		libicui18n
+ 
+diff --git a/libnativehelper/Android.mk b/libnativehelper/Android.mk
+index dea09078f..4ce74e1da 100644
+--- a/libnativehelper/Android.mk
++++ b/libnativehelper/Android.mk
+@@ -31,10 +31,10 @@ c_includes := \
+ # TODO: fix this requirement
+ 
+ shared_libraries := \
+-    libcrypto  \
++    libcrypto3 \
+     libicui18n \
+     libicuuc   \
+-    libssl
++    libssl3
+ 
+ static_libraries := \
+     libjavacore \
+diff --git a/vm/Android.mk b/vm/Android.mk
+index 17b5a0415..c1d6562bf 100644
+--- a/vm/Android.mk
++++ b/vm/Android.mk
+@@ -100,7 +100,7 @@ ifeq ($(WITH_HOST_DALVIK),true)
+     WITH_JIT := false
+     include $(LOCAL_PATH)/Dvm.mk
+ 
+-    LOCAL_SHARED_LIBRARIES += libcrypto libssl libicuuc libicui18n
++    LOCAL_SHARED_LIBRARIES += libcrypto3 libssl3 libicuuc libicui18n
+ 
+     LOCAL_LDLIBS := -lpthread -ldl
+     ifeq ($(HOST_OS),linux)

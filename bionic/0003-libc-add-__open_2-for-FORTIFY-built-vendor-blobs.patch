@@ -1,0 +1,117 @@
+From 9a73a1a4fb722dbfd52dae862f4eb66ae81cedd7 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:02:16 +0100
+Subject: [PATCH 3/5] libc: add __open_2 for FORTIFY-built vendor blobs
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ic08cc2798d2234f45edc494e97a6a4d61950f213
+---
+ libc/bionic/__fortify_chk.c           | 10 ++++
+ libc/kernel/common/common/linux/ion.h | 79 ---------------------------
+ 2 files changed, 10 insertions(+), 79 deletions(-)
+ delete mode 100644 libc/kernel/common/common/linux/ion.h
+
+diff --git a/libc/bionic/__fortify_chk.c b/libc/bionic/__fortify_chk.c
+index cec25973..3dcee600 100644
+--- a/libc/bionic/__fortify_chk.c
++++ b/libc/bionic/__fortify_chk.c
+@@ -188,3 +188,13 @@ mode_t __umask_chk(mode_t mode)
+         __fortify_chk_fail("umask called with invalid mask");
+     return umask(mode);
+ }
++
++#include <fcntl.h>
++
++/* open() without a mode: O_CREAT needs one */
++int __open_2(const char *pathname, int flags)
++{
++    if (flags & O_CREAT)
++        __fortify_chk_fail("open(O_CREAT) called without specifying a mode");
++    return open(pathname, flags);
++}
+diff --git a/libc/kernel/common/common/linux/ion.h b/libc/kernel/common/common/linux/ion.h
+deleted file mode 100644
+index c83e8d7e..00000000
+--- a/libc/kernel/common/common/linux/ion.h
++++ /dev/null
+@@ -1,79 +0,0 @@
+-/****************************************************************************
+- ****************************************************************************
+- ***
+- ***   This header was automatically generated from a Linux kernel header
+- ***   of the same name, to make information necessary for userspace to
+- ***   call into the kernel available to libc.  It contains only constants,
+- ***   structures, and macros generated from the original header, and thus,
+- ***   contains no copyrightable information.
+- ***
+- ***   To edit the content of this header, modify the corresponding
+- ***   source file (e.g. under external/kernel-headers/original/) then
+- ***   run bionic/libc/kernel/tools/update_all.py
+- ***
+- ***   Any manual change here will be lost the next time this script will
+- ***   be run. You've been warned!
+- ***
+- ****************************************************************************
+- ****************************************************************************/
+-#ifndef _LINUX_ION_H
+-#define _LINUX_ION_H
+-#include <linux/types.h>
+-struct ion_handle;
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+-enum ion_heap_type {
+- ION_HEAP_TYPE_SYSTEM,
+- ION_HEAP_TYPE_SYSTEM_CONTIG,
+- ION_HEAP_TYPE_CARVEOUT,
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+- ION_HEAP_TYPE_CHUNK,
+- ION_HEAP_TYPE_CUSTOM,
+- ION_NUM_HEAPS = 16,
+-};
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+-#define ION_HEAP_SYSTEM_MASK (1 << ION_HEAP_TYPE_SYSTEM)
+-#define ION_HEAP_SYSTEM_CONTIG_MASK (1 << ION_HEAP_TYPE_SYSTEM_CONTIG)
+-#define ION_HEAP_CARVEOUT_MASK (1 << ION_HEAP_TYPE_CARVEOUT)
+-#define ION_NUM_HEAP_IDS sizeof(unsigned int) * 8
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+-#define ION_FLAG_CACHED 1  
+-#define ION_FLAG_CACHED_NEEDS_SYNC 2  
+-#define ION_FLAG_PRESERVE_KMAP 4  
+-#define ION_FLAG_NOZEROED 8  
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+-struct ion_allocation_data {
+- size_t len;
+- size_t align;
+- unsigned int heap_id_mask;
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+- unsigned int flags;
+- struct ion_handle *handle;
+-};
+-struct ion_fd_data {
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+- struct ion_handle *handle;
+- int fd;
+-};
+-struct ion_handle_data {
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+- struct ion_handle *handle;
+-};
+-struct ion_custom_data {
+- unsigned int cmd;
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+- unsigned long arg;
+-};
+-#define ION_IOC_MAGIC 'I'
+-#define ION_IOC_ALLOC _IOWR(ION_IOC_MAGIC, 0,   struct ion_allocation_data)
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+-#define ION_IOC_FREE _IOWR(ION_IOC_MAGIC, 1, struct ion_handle_data)
+-#define ION_IOC_MAP _IOWR(ION_IOC_MAGIC, 2, struct ion_fd_data)
+-#define ION_IOC_SHARE _IOWR(ION_IOC_MAGIC, 4, struct ion_fd_data)
+-#define ION_IOC_IMPORT _IOWR(ION_IOC_MAGIC, 5, struct ion_fd_data)
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+-#define ION_IOC_SYNC _IOWR(ION_IOC_MAGIC, 7, struct ion_fd_data)
+-#define ION_IOC_SYNC_INV _IOWR(ION_IOC_MAGIC, 8, struct ion_fd_data)
+-#define ION_IOC_CUSTOM _IOWR(ION_IOC_MAGIC, 6, struct ion_custom_data)
+-#define ION_DBG(format, args...) do { } while (0)
+-/* WARNING: DO NOT EDIT, AUTO-GENERATED CODE - SEE TOP FOR INSTRUCTIONS */
+-#endif

@@ -1,0 +1,86 @@
+From bc8b8ba7cd9976c2c3b4262528c3b6cc1e9c0d5f Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 15:33:52 +0100
+Subject: [PATCH 14/15] chagalllteRIL: send the USIM AID with GET_IMSI and
+ SIM_IO
+
+The v7 libril reads GET_IMSI's AID string (ICS sent no data, so it was
+rejected as an invalid command block) and an AID after SIM_IO's pin2;
+the modem answered every SIM_IO with GENERIC_FAILURE. Remember the
+GSM/UMTS application's AID from the card status and send it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I62d0aaabf3cfefac932d3c9caaab0bb0722d632e
+---
+ .../internal/telephony/chagalllteRIL.java     | 43 +++++++++++++++++++
+ 1 file changed, 43 insertions(+)
+
+diff --git a/telephony/java/com/android/internal/telephony/chagalllteRIL.java b/telephony/java/com/android/internal/telephony/chagalllteRIL.java
+index 27ba650ce4..866e1ebbd1 100644
+--- a/telephony/java/com/android/internal/telephony/chagalllteRIL.java
++++ b/telephony/java/com/android/internal/telephony/chagalllteRIL.java
+@@ -217,6 +217,9 @@ public class chagalllteRIL extends RIL {
+      */
+     private static final int RIL_V7_RADIO_STATE_ON = 10;
+     private volatile boolean mRadioOn = false;
++    // AID of the GSM/UMTS application: the v7 libril takes it with GET_IMSI
++    // and SIM_IO (which also fail without it on this USIM modem)
++    private volatile String mAid;
+ 
+     @Override
+     protected RadioState getRadioStateFromInt(int stateInt) {
+@@ -241,6 +244,45 @@ public class chagalllteRIL extends RIL {
+         }
+     }
+ 
++    @Override
++    public void
++    getIMSI(Message result) {
++        RILRequest rr = RILRequest.obtain(RIL_REQUEST_GET_IMSI, result);
++
++        rr.mp.writeInt(1);
++        rr.mp.writeString(mAid);
++
++        if (RILJ_LOGD) riljLog(rr.serialString() + "> " + requestToString(rr.mRequest)
++                + " aid: " + mAid);
++
++        send(rr);
++    }
++
++    @Override
++    public void
++    iccIO(int command, int fileid, String path, int p1, int p2, int p3,
++            String data, String pin2, Message result) {
++        RILRequest rr = RILRequest.obtain(RIL_REQUEST_SIM_IO, result);
++
++        rr.mp.writeInt(command);
++        rr.mp.writeInt(fileid);
++        rr.mp.writeString(path);
++        rr.mp.writeInt(p1);
++        rr.mp.writeInt(p2);
++        rr.mp.writeInt(p3);
++        rr.mp.writeString(data);
++        rr.mp.writeString(pin2);
++        rr.mp.writeString(mAid);
++
++        if (RILJ_LOGD) riljLog(rr.serialString() + "> iccIO: " + requestToString(rr.mRequest)
++                + " 0x" + Integer.toHexString(command)
++                + " 0x" + Integer.toHexString(fileid) + " "
++                + " path: " + path + ","
++                + p1 + "," + p2 + "," + p3 + " aid: " + mAid);
++
++        send(rr);
++    }
++
+     private void updateSimRadioState(IccCardStatus status) {
+         if (!mRadioOn) {
+             return;
+@@ -251,6 +293,7 @@ public class chagalllteRIL extends RIL {
+         } else {
+             int index = status.getGsmUmtsSubscriptionAppIndex();
+             if (index >= 0 && index < status.getNumApplications()) {
++                mAid = status.getApplication(index).aid;
+                 IccCardApplication.AppState appState =
+                         status.getApplication(index).app_state;
+                 if (appState.isAppReady()) {

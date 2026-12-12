@@ -1,0 +1,34 @@
+From e7696dbdebf27c2b4f7e23d8677c5ed04ba56996 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 12:52:22 +0100
+Subject: [PATCH 3/3] Makefile: product default property overrides win over
+ build defaults
+
+uniq-pairs-by-first-component keeps the first value, so put
+PRODUCT_DEFAULT_PROPERTY_OVERRIDES first (lets a device set ro.secure=0).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I54c0d553667877beec620b07515ddf2ea6bd6c80
+---
+ core/Makefile | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/core/Makefile b/core/Makefile
+index cfcec33f..95ff3f4f 100644
+--- a/core/Makefile
++++ b/core/Makefile
+@@ -55,10 +55,11 @@ $(gen): frameworks/base/docs/docs-redirect-index.html
+ # default.prop
+ INSTALLED_DEFAULT_PROP_TARGET := $(TARGET_ROOT_OUT)/default.prop
+ ALL_DEFAULT_INSTALLED_MODULES += $(INSTALLED_DEFAULT_PROP_TARGET)
++# Product overrides go first: uniq-pairs-by-first-component keeps the first
++# value, so a device can override build defaults such as ro.secure.
+ ADDITIONAL_DEFAULT_PROPERTIES := \
++    $(call collapse-pairs, $(PRODUCT_DEFAULT_PROPERTY_OVERRIDES)) \
+     $(call collapse-pairs, $(ADDITIONAL_DEFAULT_PROPERTIES))
+-ADDITIONAL_DEFAULT_PROPERTIES += \
+-    $(call collapse-pairs, $(PRODUCT_DEFAULT_PROPERTY_OVERRIDES))
+ ADDITIONAL_DEFAULT_PROPERTIES := $(call uniq-pairs-by-first-component, \
+     $(ADDITIONAL_DEFAULT_PROPERTIES),=)
+ 

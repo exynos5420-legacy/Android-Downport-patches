@@ -1,0 +1,93 @@
+From 5571af8a99c0706041e0a96b489761004a098c38 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 13:13:50 +0100
+Subject: [PATCH 07/15] chagalllteRIL: map RIL v7 RADIO_STATE_ON to ICS SIM
+ radio states
+
+The KitKat libril reports radio state 10 (ON); ICS RILJ threw
+'Unrecognized RIL_RadioState: 10', dropped the socket and the
+reconnect storm took rild's event loop down. ON maps to SIM_NOT_READY,
+refined to SIM_READY / SIM_LOCKED_OR_ABSENT from GET_SIM_STATUS.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I7e94823449c6dbaa3d85f6e8bce481029743293c
+---
+ .../internal/telephony/chagalllteRIL.java     | 61 +++++++++++++++++++
+ 1 file changed, 61 insertions(+)
+
+diff --git a/telephony/java/com/android/internal/telephony/chagalllteRIL.java b/telephony/java/com/android/internal/telephony/chagalllteRIL.java
+index fac0f78136..27ba650ce4 100644
+--- a/telephony/java/com/android/internal/telephony/chagalllteRIL.java
++++ b/telephony/java/com/android/internal/telephony/chagalllteRIL.java
+@@ -203,9 +203,70 @@ public class chagalllteRIL extends RIL {
+             p.readInt(); // perso_unblock_retries
+             status.addApplication(ca);
+         }
++        updateSimRadioState(status);
+         return status;
+     }
+ 
++    /*
++     * RIL v7 radio states: the KitKat libril reports RADIO_STATE_ON (10)
++     * instead of the per-SIM states ICS telephony is driven by (SIM_READY
++     * starts the SIM records, SIM_LOCKED_OR_ABSENT the PIN/absent UI).
++     * "On" maps to SIM_NOT_READY and the SIM state then comes from
++     * GET_SIM_STATUS, which ICS IccCard also asks for on every
++     * UNSOL_RESPONSE_SIM_STATUS_CHANGED.
++     */
++    private static final int RIL_V7_RADIO_STATE_ON = 10;
++    private volatile boolean mRadioOn = false;
++
++    @Override
++    protected RadioState getRadioStateFromInt(int stateInt) {
++        if (stateInt == RIL_V7_RADIO_STATE_ON) {
++            return RadioState.SIM_NOT_READY;
++        }
++        return super.getRadioStateFromInt(stateInt);
++    }
++
++    @Override
++    protected void switchToRadioState(RadioState newState) {
++        if (newState == RadioState.SIM_NOT_READY) {
++            boolean wasOn = mRadioOn;
++            mRadioOn = true;
++            if (!wasOn) {
++                setRadioState(newState);
++            }
++            getIccCardStatus(null);   // refined in updateSimRadioState()
++        } else {
++            mRadioOn = false;
++            setRadioState(newState);
++        }
++    }
++
++    private void updateSimRadioState(IccCardStatus status) {
++        if (!mRadioOn) {
++            return;
++        }
++        RadioState state = RadioState.SIM_NOT_READY;
++        if (status.getCardState() == IccCardStatus.CardState.CARDSTATE_ABSENT) {
++            state = RadioState.SIM_LOCKED_OR_ABSENT;
++        } else {
++            int index = status.getGsmUmtsSubscriptionAppIndex();
++            if (index >= 0 && index < status.getNumApplications()) {
++                IccCardApplication.AppState appState =
++                        status.getApplication(index).app_state;
++                if (appState.isAppReady()) {
++                    state = RadioState.SIM_READY;
++                } else if (appState.isPinRequired() || appState.isPukRequired()
++                        || appState.isSubscriptionPersoEnabled()) {
++                    state = RadioState.SIM_LOCKED_OR_ABSENT;
++                }
++            }
++        }
++        if (state != getRadioState()) {
++            if (RILJ_LOGD) riljLog("RIL v7 radio on, SIM state -> " + state);
++            setRadioState(state);
++        }
++    }
++
+     @Override
+     protected Object
+     responseCallList(Parcel p) {

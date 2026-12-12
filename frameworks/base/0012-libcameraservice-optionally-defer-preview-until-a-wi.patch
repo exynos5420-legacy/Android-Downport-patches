@@ -1,0 +1,106 @@
+From 7bffa3b8ea51f0579b9c45ee657dfab6121376d8 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 15:14:41 +0100
+Subject: [PATCH 12/15] libcameraservice: optionally defer preview until a
+ window is set
+
+With BOARD_CAMERA_DEFER_PREVIEW, startPreview without a preview window
+records the request and returns OK; setting the window then starts the
+preview. ICS apps may start preview before their surface exists, which
+the KitKat Samsung camera HAL refuses.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I06699ce43bf82699285a8053d98b525270a822b4
+---
+ services/camera/libcameraservice/Android.mk   |  4 ++++
+ .../camera/libcameraservice/CameraService.cpp | 19 ++++++++++++++++++-
+ .../camera/libcameraservice/CameraService.h   |  2 ++
+ 3 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/services/camera/libcameraservice/Android.mk b/services/camera/libcameraservice/Android.mk
+index 3ac04f5648..631d2a6e49 100644
+--- a/services/camera/libcameraservice/Android.mk
++++ b/services/camera/libcameraservice/Android.mk
+@@ -21,6 +21,10 @@ LOCAL_SHARED_LIBRARIES:= \
+ 
+ LOCAL_MODULE:= libcameraservice
+ 
++ifeq ($(BOARD_CAMERA_DEFER_PREVIEW),true)
++LOCAL_CFLAGS += -DBOARD_CAMERA_DEFER_PREVIEW
++endif
++
+ ifeq ($(BOARD_HAVE_HTC_FFC), true)
+ LOCAL_CFLAGS += -DBOARD_HAVE_HTC_FFC
+ endif
+diff --git a/services/camera/libcameraservice/CameraService.cpp b/services/camera/libcameraservice/CameraService.cpp
+index 6bc35f58ea..49a4c03168 100644
+--- a/services/camera/libcameraservice/CameraService.cpp
++++ b/services/camera/libcameraservice/CameraService.cpp
+@@ -395,6 +395,7 @@ CameraService::Client::Client(const sp<CameraService>& cameraService,
+     mPreviewCallbackFlag = CAMERA_FRAME_CALLBACK_FLAG_NOOP;
+     mOrientation = getOrientation(0, mCameraFacing == CAMERA_FACING_FRONT);
+     mPlayShutterSound = true;
++    mDeferredPreview = false;
+     cameraService->setCameraBusy(cameraId);
+     cameraService->loadSound();
+ #ifdef QCOM_HARDWARE
+@@ -595,6 +596,12 @@ status_t CameraService::Client::setPreviewWindow(const sp<IBinder>& binder,
+         disconnectWindow(mPreviewWindow);
+         mSurface = binder;
+         mPreviewWindow = window;
++#ifdef BOARD_CAMERA_DEFER_PREVIEW
++        if (mDeferredPreview && window != 0) {
++            mDeferredPreview = false;
++            result = startPreviewMode();
++        }
++#endif
+     } else {
+         // Something went wrong after we connected to the new window, so
+         // disconnect here.
+@@ -699,6 +706,15 @@ status_t CameraService::Client::startPreviewMode() {
+         native_window_set_buffers_transform(mPreviewWindow.get(),
+                 mOrientation);
+     }
++#ifdef BOARD_CAMERA_DEFER_PREVIEW
++    // HALs that refuse to preview without a window (KitKat Samsung's) get
++    // the preview started once the app sets its surface.
++    if (mPreviewWindow == 0) {
++        LOG1("startPreviewMode: no window yet, deferring");
++        mDeferredPreview = true;
++        return NO_ERROR;
++    }
++#endif
+     mHardware->setPreviewWindow(mPreviewWindow);
+     result = mHardware->startPreview();
+ 
+@@ -741,6 +757,7 @@ void CameraService::Client::stopPreview() {
+ 
+ 
+     disableMsgType(CAMERA_MSG_PREVIEW_FRAME);
++    mDeferredPreview = false;
+     mHardware->stopPreview();
+ 
+     mPreviewBuffer.clear();
+@@ -781,7 +798,7 @@ bool CameraService::Client::previewEnabled() {
+ 
+     Mutex::Autolock lock(mLock);
+     if (checkPidAndHardware() != NO_ERROR) return false;
+-    return mHardware->previewEnabled();
++    return mDeferredPreview || mHardware->previewEnabled();
+ }
+ 
+ bool CameraService::Client::recordingEnabled() {
+diff --git a/services/camera/libcameraservice/CameraService.h b/services/camera/libcameraservice/CameraService.h
+index 33f7226ae1..711778f048 100644
+--- a/services/camera/libcameraservice/CameraService.h
++++ b/services/camera/libcameraservice/CameraService.h
+@@ -182,6 +182,8 @@ private:
+         int                             mPreviewCallbackFlag;
+         int                             mOrientation;     // Current display orientation
+         bool                            mPlayShutterSound;
++        // BOARD_CAMERA_DEFER_PREVIEW: preview asked for before any window
++        bool                            mDeferredPreview;
+ #ifdef QCOM_HARDWARE
+         bool                            mFaceDetection;
+ #endif

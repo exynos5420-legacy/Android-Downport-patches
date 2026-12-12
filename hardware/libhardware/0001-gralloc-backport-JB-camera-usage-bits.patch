@@ -1,0 +1,31 @@
+From f4f401304f6f822e9b390b65b6e801d8dc4edab3 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 05:08:19 +0100
+Subject: [PATCH 1/2] gralloc: backport JB camera usage bits
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I7bc3fb33928074d202847b346305f4adc10826fc
+---
+ include/hardware/gralloc.h | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/include/hardware/gralloc.h b/include/hardware/gralloc.h
+index 41b1047..5642643 100644
+--- a/include/hardware/gralloc.h
++++ b/include/hardware/gralloc.h
+@@ -76,8 +76,13 @@ enum {
+     GRALLOC_USAGE_HW_FB                 = 0x00001000,
+     /* buffer will be used with the HW video encoder */
+     GRALLOC_USAGE_HW_VIDEO_ENCODER      = 0x00010000,
++    /* camera usage bits backported from JB/KK (same values as upstream) */
++    GRALLOC_USAGE_HW_CAMERA_WRITE       = 0x00020000,
++    GRALLOC_USAGE_HW_CAMERA_READ        = 0x00040000,
++    GRALLOC_USAGE_HW_CAMERA_ZSL         = 0x00060000,
++    GRALLOC_USAGE_HW_CAMERA_MASK        = 0x00060000,
+     /* mask for the software usage bit-mask */
+-    GRALLOC_USAGE_HW_MASK               = 0x00011F00,
++    GRALLOC_USAGE_HW_MASK               = 0x00071F00,
+ 
+ #ifdef SAMSUNG_CODEC_SUPPORT
+     GRALLOC_USAGE_HW_FIMC1              = 0x01000000,

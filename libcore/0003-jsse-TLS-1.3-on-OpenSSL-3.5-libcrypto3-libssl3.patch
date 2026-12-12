@@ -1,0 +1,918 @@
+From 56a5aa0c04aa76139ddfde52b5f323afc9ec3106 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:45:00 +0100
+Subject: [PATCH 3/4] jsse: TLS 1.3 on OpenSSL 3.5 (libcrypto3/libssl3)
+
+NativeCrypto and NativeBN ported to the OpenSSL 3 API: opaque RSA, DSA,
+BIGNUM and SSL structures, no Android 1.0 patch API (cipher stacks,
+certificate chains, session creation flag, authentication method), TLS
+1.3 cipher suites through SSL_set_ciphersuites, X25519/P-256/P-384
+groups. Java adds TLSv1.3, its suites and ChaCha20-Poly1305, on by
+default. Server-mode key type lookup handles suites newer than the
+harmony CipherSuite table.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ie14ba8e669621ef32774916c26ab2395ddff7f07
+---
+ .../xnet/provider/jsse/NativeCrypto.java      |  56 +++-
+ .../jsse/OpenSSLServerSocketImpl.java         |   6 +-
+ .../xnet/provider/jsse/OpenSSLSocketImpl.java |   3 +-
+ luni/src/main/native/java_math_NativeBN.cpp   | 170 ++++-------
+ ...armony_xnet_provider_jsse_NativeCrypto.cpp | 270 +++++++++---------
+ luni/src/main/native/sub.mk                   |   6 +-
+ 6 files changed, 252 insertions(+), 259 deletions(-)
+
+diff --git a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/NativeCrypto.java b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/NativeCrypto.java
+index bc3cb6625..8bf4fcba3 100644
+--- a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/NativeCrypto.java
++++ b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/NativeCrypto.java
+@@ -120,6 +120,7 @@ public final class NativeCrypto {
+     private static final String SUPPORTED_PROTOCOL_TLSV1 = "TLSv1";
+     private static final String SUPPORTED_PROTOCOL_TLSV1_1 = "TLSv1.1";
+     private static final String SUPPORTED_PROTOCOL_TLSV1_2 = "TLSv1.2";
++    private static final String SUPPORTED_PROTOCOL_TLSV1_3 = "TLSv1.3";
+ 
+     public static final Map<String, String> OPENSSL_TO_STANDARD_CIPHER_SUITES
+             = new HashMap<String, String>();
+@@ -156,7 +157,13 @@ public final class NativeCrypto {
+     static {
+         // Note these are added in priority order
+         add("SSL_RSA_WITH_RC4_128_MD5",              "RC4-MD5");
+-        // TLS 1.2 (OpenSSL 1.0.1)
++        // TLS 1.3 (OpenSSL 3): same names in IANA and OpenSSL
++        add("TLS_AES_128_GCM_SHA256",                  "TLS_AES_128_GCM_SHA256");
++        add("TLS_AES_256_GCM_SHA384",                  "TLS_AES_256_GCM_SHA384");
++        add("TLS_CHACHA20_POLY1305_SHA256",            "TLS_CHACHA20_POLY1305_SHA256");
++        // TLS 1.2
++        add("TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256", "ECDHE-ECDSA-CHACHA20-POLY1305");
++        add("TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",   "ECDHE-RSA-CHACHA20-POLY1305");
+         add("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "ECDHE-ECDSA-AES128-GCM-SHA256");
+         add("TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "ECDHE-ECDSA-AES256-GCM-SHA384");
+         add("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",   "ECDHE-RSA-AES128-GCM-SHA256");
+@@ -270,7 +277,8 @@ public final class NativeCrypto {
+     }
+ 
+     // SSL mode from ssl.h
+-    public static final long SSL_MODE_HANDSHAKE_CUTTHROUGH = 0x00000020L; // OpenSSL 1.0.1
++    // False Start is not in OpenSSL 3 (0x20 is SSL_MODE_SEND_CLIENTHELLO_TIME there)
++    public static final long SSL_MODE_HANDSHAKE_CUTTHROUGH = 0L;
+ 
+     // SSL options from ssl.h
+     public static final long SSL_OP_NO_TICKET      = 0x00004000L;
+@@ -279,16 +287,22 @@ public final class NativeCrypto {
+     public static final long SSL_OP_NO_TLSv1       = 0x04000000L;
+     public static final long SSL_OP_NO_TLSv1_2     = 0x08000000L;
+     public static final long SSL_OP_NO_TLSv1_1     = 0x10000000L;
++    public static final long SSL_OP_NO_TLSv1_3     = 0x20000000L;
+ 
+     public static native int SSL_CTX_new();
+ 
+     public static String[] getDefaultCipherSuites() {
+         return new String[] {
+-            // forward secret AEAD first; no RC4, DES or export suites
++            // TLS 1.3, then forward secret AEAD; no RC4, DES or export suites
++            "TLS_AES_128_GCM_SHA256",
++            "TLS_AES_256_GCM_SHA384",
++            "TLS_CHACHA20_POLY1305_SHA256",
+             "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+             "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+             "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+             "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
++            "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
++            "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+             "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
+             "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
+             "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+@@ -360,15 +374,39 @@ public final class NativeCrypto {
+ 
+     public static native long SSL_clear_options(int ssl, long options);
+ 
++    /**
++     * Server key types usable with a suite. Suites newer than the harmony
++     * CipherSuite table (AEAD, TLS 1.3) are handled here; TLS 1.3 suites
++     * work with any key type. Returns an empty array for anonymous suites.
++     */
++    public static String[] getServerKeyTypes(String cipherSuite) {
++        if (cipherSuite.startsWith("TLS_AES_") || cipherSuite.startsWith("TLS_CHACHA20_")) {
++            return new String[] { CipherSuite.KEY_TYPE_RSA, CipherSuite.KEY_TYPE_EC };
++        }
++        CipherSuite cs = CipherSuite.getByName(cipherSuite);
++        if (cs != null) {
++            String keyType = cs.getServerKeyType();
++            return (keyType == null) ? new String[0] : new String[] { keyType };
++        }
++        if (cipherSuite.contains("_ECDSA_")) {
++            return new String[] { CipherSuite.KEY_TYPE_EC };
++        }
++        if (cipherSuite.contains("_anon_")) {
++            return new String[0];
++        }
++        return new String[] { CipherSuite.KEY_TYPE_RSA };
++    }
++
+     public static String[] getSupportedProtocols() {
+         return new String[] { SUPPORTED_PROTOCOL_SSLV3, SUPPORTED_PROTOCOL_TLSV1,
+-                              SUPPORTED_PROTOCOL_TLSV1_1, SUPPORTED_PROTOCOL_TLSV1_2 };
++                              SUPPORTED_PROTOCOL_TLSV1_1, SUPPORTED_PROTOCOL_TLSV1_2,
++                              SUPPORTED_PROTOCOL_TLSV1_3 };
+     }
+ 
+     /** SSLv3 is supported on request but off by default (POODLE). */
+     public static String[] getDefaultProtocols() {
+         return new String[] { SUPPORTED_PROTOCOL_TLSV1, SUPPORTED_PROTOCOL_TLSV1_1,
+-                              SUPPORTED_PROTOCOL_TLSV1_2 };
++                              SUPPORTED_PROTOCOL_TLSV1_2, SUPPORTED_PROTOCOL_TLSV1_3 };
+     }
+ 
+     public static void setEnabledProtocols(int ssl, String[] protocols) {
+@@ -377,7 +415,7 @@ public final class NativeCrypto {
+         // so first, assume we need to set all (disable all) and clear none (enable none).
+         // in the loop, selectively move bits from set to clear (from disable to enable)
+         long optionsToSet = (SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1
+-                             | SSL_OP_NO_TLSv1_1 | SSL_OP_NO_TLSv1_2);
++                             | SSL_OP_NO_TLSv1_1 | SSL_OP_NO_TLSv1_2 | SSL_OP_NO_TLSv1_3);
+         long optionsToClear = 0;
+         for (int i = 0; i < protocols.length; i++) {
+             String protocol = protocols[i];
+@@ -393,6 +431,9 @@ public final class NativeCrypto {
+             } else if (protocol.equals(SUPPORTED_PROTOCOL_TLSV1_2)) {
+                 optionsToSet &= ~SSL_OP_NO_TLSv1_2;
+                 optionsToClear |= SSL_OP_NO_TLSv1_2;
++            } else if (protocol.equals(SUPPORTED_PROTOCOL_TLSV1_3)) {
++                optionsToSet &= ~SSL_OP_NO_TLSv1_3;
++                optionsToClear |= SSL_OP_NO_TLSv1_3;
+             } else {
+                 // error checked by checkEnabledProtocols
+                 throw new IllegalStateException();
+@@ -415,7 +456,8 @@ public final class NativeCrypto {
+             if ((!protocol.equals(SUPPORTED_PROTOCOL_SSLV3))
+                     && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1))
+                     && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1_1))
+-                    && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1_2))) {
++                    && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1_2))
++                    && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1_3))) {
+                 throw new IllegalArgumentException("protocol " + protocol
+                                                    + " is not supported");
+             }
+diff --git a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLServerSocketImpl.java b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLServerSocketImpl.java
+index decd3e70c..abd5752a5 100644
+--- a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLServerSocketImpl.java
++++ b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLServerSocketImpl.java
+@@ -209,11 +209,12 @@ public class OpenSSLServerSocketImpl extends javax.net.ssl.SSLServerSocket {
+             if (enabledCipherSuite.equals(NativeCrypto.TLS_EMPTY_RENEGOTIATION_INFO_SCSV)) {
+                 continue;
+             }
+-            String keyType = CipherSuite.getByName(enabledCipherSuite).getServerKeyType();
+-            if (keyType == null) {
++            String[] keyTypes = NativeCrypto.getServerKeyTypes(enabledCipherSuite);
++            if (keyTypes.length == 0) {
+                 // anonymous always work
+                 return;
+             }
++            for (String keyType : keyTypes) {
+             if (keyType.equals(CipherSuite.KEY_TYPE_RSA)
+                     || keyType.equals(CipherSuite.KEY_TYPE_DH_RSA)) {
+                 if (checkForPrivateKey(keyType, RSAPrivateKey.class)) {
+@@ -237,6 +238,7 @@ public class OpenSSLServerSocketImpl extends javax.net.ssl.SSLServerSocket {
+                 continue;
+             }
+             throw new IllegalStateException("Unknown key type " + keyType);
++            }
+         }
+         throw new SSLException("Could not find any key store entries "
+                                + "to support the enabled cipher suites.");
+diff --git a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
+index 1b7c5b4d4..602f48493 100644
+--- a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
++++ b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
+@@ -307,8 +307,7 @@ public class OpenSSLSocketImpl
+                     if (enabledCipherSuite.equals(NativeCrypto.TLS_EMPTY_RENEGOTIATION_INFO_SCSV)) {
+                         continue;
+                     }
+-                    String keyType = CipherSuite.getByName(enabledCipherSuite).getServerKeyType();
+-                    if (keyType != null) {
++                    for (String keyType : NativeCrypto.getServerKeyTypes(enabledCipherSuite)) {
+                         keyTypes.add(keyType);
+                     }
+                 }
+diff --git a/luni/src/main/native/java_math_NativeBN.cpp b/luni/src/main/native/java_math_NativeBN.cpp
+index 6359e3e8e..553a41329 100644
+--- a/luni/src/main/native/java_math_NativeBN.cpp
++++ b/luni/src/main/native/java_math_NativeBN.cpp
+@@ -100,20 +100,17 @@ static jboolean NativeBN_BN_copy(JNIEnv* env, jclass, BIGNUM* to, BIGNUM* from)
+ 
+ static jboolean NativeBN_putULongInt(JNIEnv* env, jclass, BIGNUM* a, unsigned long long dw, jboolean neg) {
+     if (!oneValidHandle(env, a)) return JNI_FALSE;
+-    unsigned int hi = dw >> 32; // This shifts without sign extension.
+-    int lo = (int)dw; // This truncates implicitely.
+-
+-    // cf. litEndInts2bn:
+-    bn_check_top(a);
+-        if (bn_wexpand(a, 2) != NULL) {
+-            a->d[0] = lo;
+-            a->d[1] = hi;
+-            a->top = 2;
+-            a->neg = neg;
+-            bn_correct_top(a);
+-            return JNI_TRUE;
+-        }
+-        else return JNI_FALSE;
++    // OpenSSL 3: BIGNUM is opaque, go through big-endian bytes
++    unsigned char bytes[8];
++    for (int i = 7; i >= 0; i--) {
++        bytes[i] = (unsigned char) dw;
++        dw >>= 8;
++    }
++    if (BN_bin2bn(bytes, sizeof(bytes), a) == NULL) {
++        return JNI_FALSE;
++    }
++    BN_set_negative(a, neg);
++    return JNI_TRUE;
+ }
+ 
+ static jboolean NativeBN_putLongInt(JNIEnv* env, jclass cls, BIGNUM* a, long long dw) {
+@@ -162,29 +159,22 @@ static jboolean NativeBN_BN_bin2bn(JNIEnv* env, jclass, jbyteArray arr, int len,
+  */
+ static jboolean NativeBN_litEndInts2bn(JNIEnv* env, jclass, jintArray arr, int len, jboolean neg, BIGNUM* ret) {
+     if (!oneValidHandle(env, ret)) return JNI_FALSE;
+-    bn_check_top(ret);
+     if (len > 0) {
+         ScopedIntArrayRO scopedArray(env, arr);
+         if (scopedArray.get() == NULL) {
+             return JNI_FALSE;
+         }
+-
+-        STATIC_ASSERT(sizeof(BN_ULONG) == sizeof(jint), BN_ULONG_not_32_bit);
+-        const BN_ULONG* tmpInts = reinterpret_cast<const BN_ULONG*>(scopedArray.get());
+-        if ((tmpInts != NULL) && (bn_wexpand(ret, len) != NULL)) {
+-            int i = len; do { i--; ret->d[i] = tmpInts[i]; } while (i > 0);
+-            ret->top = len;
+-            ret->neg = neg;
+-            // need to call this due to clear byte at top if avoiding
+-            // having the top bit set (-ve number)
+-            // Basically get rid of top zero ints:
+-            bn_correct_top(ret);
+-            return JNI_TRUE;
+-        } else {
++        // little-endian int order with little-endian ints (ARM, x86) is
++        // a little-endian byte string
++        const unsigned char* bytes =
++                reinterpret_cast<const unsigned char*>(scopedArray.get());
++        if (BN_lebin2bn(bytes, len * 4, ret) == NULL) {
+             return JNI_FALSE;
+         }
++        BN_set_negative(ret, neg);
++        return JNI_TRUE;
+     } else { // (len = 0) means value = 0 and sign will be 0, too.
+-        ret->top = 0;
++        BN_zero(ret);
+         return JNI_TRUE;
+     }
+ }
+@@ -197,55 +187,24 @@ static jboolean NativeBN_litEndInts2bn(JNIEnv* env, jclass, jintArray arr, int l
+   | (bytes[k + 0] & 0xFF) << 24 )
+ 
+ static jboolean negBigEndianBytes2bn(JNIEnv*, jclass, const unsigned char* bytes, int bytesLen, BIGNUM* ret) {
+-    // We rely on: (BN_BITS2 == 32), i.e. BN_ULONG is unsigned int and has 4 bytes:
+-    bn_check_top(ret);
+-    // FIXME: assert bytesLen > 0
+-    int intLen = (bytesLen + 3) / 4;
+-    int firstNonzeroDigit = -2;
+-    if (bn_wexpand(ret, intLen) != NULL) {
+-        BN_ULONG* d = ret->d;
+-        BN_ULONG di;
+-        ret->top = intLen;
+-        int highBytes = bytesLen % 4;
+-        int k = bytesLen;
+-        // Put bytes to the int array starting from the end of the byte array
+-        int i = 0;
+-        while (k > highBytes) {
+-            k -= 4;
+-            di = BYTES2INT(bytes, k);
+-            if (di != 0) {
+-                d[i] = -di;
+-                firstNonzeroDigit = i;
+-                i++;
+-                while (k > highBytes) {
+-                    k -= 4;
+-                    d[i] = ~BYTES2INT(bytes, k);
+-                    i++;
+-                }
+-                break;
+-            } else {
+-                d[i] = 0;
+-                i++;
+-            }
+-        }
+-        if (highBytes != 0) {
+-            di = -1;
+-            // Put the first bytes in the highest element of the int array
+-            if (firstNonzeroDigit != -2) {
+-                for (k = 0; k < highBytes; k++) {
+-                    di = (di << 8) | (bytes[k] & 0xFF);
+-                }
+-                d[i] = ~di;
+-            } else {
+-                for (k = 0; k < highBytes; k++) {
+-                    di = (di << 8) | (bytes[k] & 0xFF);
+-                }
+-                d[i] = -di;
+-            }
+-        }
++    // magnitude of a negative two's complement big-endian number: ~x + 1
++    if (bytesLen <= 0) {
++        BN_zero(ret);
+         return JNI_TRUE;
+     }
+-    else return JNI_FALSE;
++    unsigned char* mag = reinterpret_cast<unsigned char*>(OPENSSL_malloc(bytesLen));
++    if (mag == NULL) {
++        return JNI_FALSE;
++    }
++    unsigned int carry = 1;
++    for (int k = bytesLen - 1; k >= 0; k--) {
++        unsigned int v = (unsigned char) ~bytes[k] + carry;
++        mag[k] = (unsigned char) v;
++        carry = v >> 8;
++    }
++    jboolean success = (BN_bin2bn(mag, bytesLen, ret) != NULL);
++    OPENSSL_free(mag);
++    return success;
+ }
+ 
+ static jboolean NativeBN_twosComp2bn(JNIEnv* env, jclass cls, jbyteArray arr, int bytesLen, BIGNUM* ret) {
+@@ -274,19 +233,19 @@ static jboolean NativeBN_twosComp2bn(JNIEnv* env, jclass cls, jbyteArray arr, in
+ 
+ static long long NativeBN_longInt(JNIEnv* env, jclass, BIGNUM* a) {
+     if (!oneValidHandle(env, a)) return -1;
+-    bn_check_top(a);
+-    int intLen = a->top;
+-    BN_ULONG* d = a->d;
+-    switch (intLen) {
+-    case 0:
+-        return 0;
+-    case 1:
+-        if (!a->neg) return d[0] & 0X00000000FFFFFFFFLL;
+-        else return -(d[0] & 0X00000000FFFFFFFFLL);
+-    default:
+-        if (!a->neg) return ((long long)d[1] << 32) | (d[0] & 0XFFFFFFFFLL);
+-        else return -(((long long)d[1] << 32) | (d[0] & 0XFFFFFFFFLL));
++    // low 64 bits of the magnitude, then the sign
++    int n = BN_num_bytes(a);
++    if (n == 0) return 0;
++    unsigned char* le = reinterpret_cast<unsigned char*>(OPENSSL_malloc(n));
++    if (le == NULL) return 0;
++    BN_bn2lebinpad(a, le, n);
++    unsigned long long v = 0;
++    for (int i = (n < 8 ? n : 8) - 1; i >= 0; i--) {
++        v = (v << 8) | le[i];
+     }
++    OPENSSL_free(le);
++    long long r = (long long) v;
++    return BN_is_negative(a) ? -r : r;
+ }
+ 
+ static char* leadingZerosTrimmed(char* s) {
+@@ -346,8 +305,7 @@ static jbyteArray NativeBN_BN_bn2bin(JNIEnv* env, jclass, BIGNUM* a) {
+ 
+ static jintArray NativeBN_bn2litEndInts(JNIEnv* env, jclass, BIGNUM* a) {
+     if (!oneValidHandle(env, a)) return NULL;
+-    bn_check_top(a);
+-    int len = a->top;
++    int len = (BN_num_bytes(a) + 3) / 4;
+     if (len == 0) {
+         return NULL;
+     }
+@@ -359,11 +317,7 @@ static jintArray NativeBN_bn2litEndInts(JNIEnv* env, jclass, BIGNUM* a) {
+     if (ints.get() == NULL) {
+         return NULL;
+     }
+-    BN_ULONG* ulongs = reinterpret_cast<BN_ULONG*>(ints.get());
+-    if (ulongs == NULL) {
+-        return NULL;
+-    }
+-    int i = len; do { i--; ulongs[i] = a->d[i]; } while (i > 0);
++    BN_bn2lebinpad(a, reinterpret_cast<unsigned char*>(ints.get()), len * 4);
+     return result;
+ }
+ 
+@@ -380,23 +334,19 @@ static void NativeBN_BN_set_negative(JNIEnv* env, jclass, BIGNUM* b, int n) {
+ }
+ 
+ static int NativeBN_bitLength(JNIEnv* env, jclass, BIGNUM* a) {
+-// We rely on: (BN_BITS2 == 32), i.e. BN_ULONG is unsigned int and has 4 bytes:
+-//
+     if (!oneValidHandle(env, a)) return JNI_FALSE;
+-    bn_check_top(a);
+-    int intLen = a->top;
+-    if (intLen == 0) return 0;
+-    BN_ULONG* d = a->d;
+-    int i = intLen - 1;
+-    BN_ULONG msd = d[i]; // most significant digit
+-        if (a->neg) {
+-            // Handle negative values correctly:
+-            // i.e. decrement the msd if all other digits are 0:
+-            // while ((i > 0) && (d[i] != 0)) { i--; }
+-            do { i--; } while (!((i < 0) || (d[i] != 0)));
+-            if (i < 0) msd--; // Only if all lower significant digits are 0 we decrement the most significant one.
++    int bits = BN_num_bits(a);
++    if (bits == 0) return 0;
++    if (BN_is_negative(a)) {
++        // Java: bitLength(-x) == bitLength(x - 1), one less when |a| is a
++        // power of two
++        bool pow2 = true;
++        for (int i = 0; i < bits - 1; i++) {
++            if (BN_is_bit_set(a, i)) { pow2 = false; break; }
+         }
+-        return (intLen - 1) * 32 + BN_num_bits_word(msd);
++        if (pow2) bits--;
++    }
++    return bits;
+ }
+ 
+ static jboolean NativeBN_BN_is_bit_set(JNIEnv* env, jclass, BIGNUM* a, int n) {
+diff --git a/luni/src/main/native/org_apache_harmony_xnet_provider_jsse_NativeCrypto.cpp b/luni/src/main/native/org_apache_harmony_xnet_provider_jsse_NativeCrypto.cpp
+index 388ead717..1943c812f 100644
+--- a/luni/src/main/native/org_apache_harmony_xnet_provider_jsse_NativeCrypto.cpp
++++ b/luni/src/main/native/org_apache_harmony_xnet_provider_jsse_NativeCrypto.cpp
+@@ -21,6 +21,7 @@
+ #define LOG_TAG "NativeCrypto"
+ 
+ #include <algorithm>
++#include <string>
+ #include <fcntl.h>
+ #include <sys/socket.h>
+ #include <unistd.h>
+@@ -516,19 +517,21 @@ static EVP_PKEY* NativeCrypto_EVP_PKEY_new_DSA(JNIEnv* env, jclass,
+         return NULL;
+     }
+ 
+-    dsa->p = arrayToBignum(env, p);
+-    dsa->q = arrayToBignum(env, q);
+-    dsa->g = arrayToBignum(env, g);
+-    dsa->pub_key = arrayToBignum(env, pub_key);
++    // OpenSSL 3: DSA is opaque
++    BIGNUM* dsa_p = arrayToBignum(env, p);
++    BIGNUM* dsa_q = arrayToBignum(env, q);
++    BIGNUM* dsa_g = arrayToBignum(env, g);
++    BIGNUM* dsa_pub = arrayToBignum(env, pub_key);
++    BIGNUM* dsa_priv = (priv_key != NULL) ? arrayToBignum(env, priv_key) : NULL;
+ 
+-    if (priv_key != NULL) {
+-        dsa->priv_key = arrayToBignum(env, priv_key);
+-    }
+-
+-    if (dsa->p == NULL || dsa->q == NULL || dsa->g == NULL || dsa->pub_key == NULL) {
++    if (dsa_p == NULL || dsa_q == NULL || dsa_g == NULL || dsa_pub == NULL
++            || (priv_key != NULL && dsa_priv == NULL)) {
++        BN_free(dsa_p); BN_free(dsa_q); BN_free(dsa_g); BN_free(dsa_pub); BN_free(dsa_priv);
+         jniThrowRuntimeException(env, "Unable to convert BigInteger to BIGNUM");
+         return NULL;
+     }
++    DSA_set0_pqg(dsa.get(), dsa_p, dsa_q, dsa_g);
++    DSA_set0_key(dsa.get(), dsa_pub, dsa_priv);
+ 
+     Unique_EVP_PKEY pkey(EVP_PKEY_new());
+     if (pkey.get() == NULL) {
+@@ -559,19 +562,23 @@ static EVP_PKEY* NativeCrypto_EVP_PKEY_new_RSA(JNIEnv* env, jclass,
+         return NULL;
+     }
+ 
+-    rsa->n = arrayToBignum(env, n);
+-    rsa->e = arrayToBignum(env, e);
+-
+-    if (d != NULL) {
+-        rsa->d = arrayToBignum(env, d);
+-    }
++    // OpenSSL 3: RSA is opaque
++    BIGNUM* rsa_n = arrayToBignum(env, n);
++    BIGNUM* rsa_e = arrayToBignum(env, e);
++    BIGNUM* rsa_d = (d != NULL) ? arrayToBignum(env, d) : NULL;
++    BIGNUM* rsa_p = (p != NULL) ? arrayToBignum(env, p) : NULL;
++    BIGNUM* rsa_q = (q != NULL) ? arrayToBignum(env, q) : NULL;
+ 
+-    if (p != NULL) {
+-        rsa->p = arrayToBignum(env, p);
++    if (rsa_n == NULL || rsa_e == NULL) {
++        BN_free(rsa_n); BN_free(rsa_e); BN_free(rsa_d); BN_free(rsa_p); BN_free(rsa_q);
++        jniThrowRuntimeException(env, "Unable to convert BigInteger to BIGNUM");
++        return NULL;
+     }
+-
+-    if (q != NULL) {
+-        rsa->q = arrayToBignum(env, q);
++    RSA_set0_key(rsa.get(), rsa_n, rsa_e, rsa_d);
++    if (rsa_p != NULL && rsa_q != NULL) {
++        RSA_set0_factors(rsa.get(), rsa_p, rsa_q);
++    } else {
++        BN_free(rsa_p); BN_free(rsa_q);
+     }
+ 
+ #ifdef WITH_JNI_TRACE
+@@ -581,11 +588,6 @@ static EVP_PKEY* NativeCrypto_EVP_PKEY_new_RSA(JNIEnv* env, jclass,
+     }
+ #endif
+ 
+-    if (rsa->n == NULL || rsa->e == NULL) {
+-        jniThrowRuntimeException(env, "Unable to convert BigInteger to BIGNUM");
+-        return NULL;
+-    }
+-
+     Unique_EVP_PKEY pkey(EVP_PKEY_new());
+     if (pkey.get() == NULL) {
+         jniThrowRuntimeException(env, "EVP_PKEY_new failed");
+@@ -1336,10 +1338,46 @@ static void sslNotify(AppData* appData) {
+     errno = errnoBackup;
+ }
+ 
++/**
++ * SSL ex_data slot marking an SSL whose Java side disabled session creation
++ * (the Android OpenSSL 1.0 patch's SSL_set_session_creation_enabled).
++ */
++static int sessionCreationDisabledIndex() {
++    static int index = SSL_get_ex_new_index(0, NULL, NULL, NULL, NULL);
++    return index;
++}
++
+ static AppData* toAppData(const SSL* ssl) {
+     return reinterpret_cast<AppData*>(SSL_get_app_data(ssl));
+ }
+ 
++/**
++ * Key exchange/authentication name for the TrustManager authType, like
++ * the Android OpenSSL patch's SSL_authentication_method. TLS 1.3 suites do
++ * not imply a key type.
++ */
++static const char* sslAuthenticationMethod(const SSL* ssl) {
++    if (SSL_version(ssl) >= TLS1_3_VERSION) {
++        return "GENERIC";
++    }
++    const SSL_CIPHER* cipher = SSL_get_current_cipher(ssl);
++    if (cipher == NULL) {
++        return "UNKNOWN";
++    }
++    int kx = SSL_CIPHER_get_kx_nid(cipher);
++    int auth = SSL_CIPHER_get_auth_nid(cipher);
++    switch (kx) {
++        case NID_kx_rsa:
++            return "RSA";
++        case NID_kx_ecdhe:
++            return (auth == NID_auth_ecdsa) ? "ECDHE_ECDSA" : "ECDHE_RSA";
++        case NID_kx_dhe:
++            return (auth == NID_auth_dss) ? "DHE_DSS" : "DHE_RSA";
++        default:
++            return "GENERIC";
++    }
++}
++
+ /**
+  * Verify the X509 certificate via SSL_CTX_set_cert_verify_callback
+  */
+@@ -1363,9 +1401,9 @@ static int cert_verify_callback(X509_STORE_CTX* x509_store_ctx, void* arg __attr
+     jmethodID methodID
+         = env->GetMethodID(cls, "verifyCertificateChain", "([[BLjava/lang/String;)V");
+ 
+-    jobjectArray objectArray = getCertificateBytes(env, x509_store_ctx->untrusted);
++    jobjectArray objectArray = getCertificateBytes(env, X509_STORE_CTX_get0_untrusted(x509_store_ctx));
+ 
+-    const char* authMethod = SSL_authentication_method(ssl);
++    const char* authMethod = sslAuthenticationMethod(ssl);
+     JNI_TRACE("ssl=%p cert_verify_callback calling verifyCertificateChain authMethod=%s",
+               ssl, authMethod);
+     jstring authMethodString = env->NewStringUTF(authMethod);
+@@ -1441,23 +1479,16 @@ static int client_cert_cb(SSL* ssl, X509** x509Out, EVP_PKEY** pkeyOut) {
+         = env->GetMethodID(cls, "clientCertificateRequested", "([B[[B)V");
+ 
+     // Call Java callback which can use SSL_use_certificate and SSL_use_PrivateKey to set values
+-    char ssl2_ctype = SSL3_CT_RSA_SIGN;
+-    const char* ctype = NULL;
+-    int ctype_num = 0;
+-    jobjectArray issuers = NULL;
+-    switch (ssl->version) {
+-        case SSL2_VERSION:
+-            ctype = &ssl2_ctype;
+-            ctype_num = 1;
+-            break;
+-        case SSL3_VERSION:
+-        case TLS1_VERSION:
+-        case DTLS1_VERSION:
+-            ctype = ssl->s3->tmp.ctype;
+-            ctype_num = ssl->s3->tmp.ctype_num;
+-            issuers = getPrincipalBytes(env, ssl->s3->tmp.ca_names);
+-            break;
+-    }
++    // TLS 1.3 CertificateRequests carry no certificate types
++    static const unsigned char tls13_ctypes[] = { SSL3_CT_RSA_SIGN, TLS_CT_ECDSA_SIGN };
++    const unsigned char* ctypes = NULL;
++    int ctype_num = (int) SSL_get0_certificate_types(ssl, &ctypes);
++    if (ctype_num <= 0 || ctypes == NULL) {
++        ctypes = tls13_ctypes;
++        ctype_num = sizeof(tls13_ctypes);
++    }
++    const char* ctype = reinterpret_cast<const char*>(ctypes);
++    jobjectArray issuers = getPrincipalBytes(env, SSL_get_client_CA_list(ssl));
+ #ifdef WITH_JNI_TRACE
+     for (int i = 0; i < ctype_num; i++) {
+         JNI_TRACE("ssl=%p clientCertificateRequested keyTypes[%d]=%d", ssl, i, ctype[i]);
+@@ -1520,19 +1551,6 @@ static RSA* rsaGenerateKey(int keylength) {
+ /**
+  * Call back to ask for an ephemeral RSA key for SSL_RSA_EXPORT_WITH_RC4_40_MD5 (aka EXP-RC4-MD5)
+  */
+-static RSA* tmp_rsa_callback(SSL* ssl __attribute__ ((unused)),
+-                             int is_export __attribute__ ((unused)),
+-                             int keylength) {
+-    JNI_TRACE("ssl=%p tmp_rsa_callback is_export=%d keylength=%d", ssl, is_export, keylength);
+-
+-    AppData* appData = toAppData(ssl);
+-    if (appData->ephemeralRsa.get() == NULL) {
+-        JNI_TRACE("ssl=%p tmp_rsa_callback generating ephemeral RSA key", ssl);
+-        appData->ephemeralRsa.reset(rsaGenerateKey(keylength));
+-    }
+-    JNI_TRACE("ssl=%p tmp_rsa_callback => %p", ssl, appData->ephemeralRsa.get());
+-    return appData->ephemeralRsa.get();
+-}
+ 
+ static DH* dhGenerateParameters(int keylength) {
+ 
+@@ -1590,18 +1608,6 @@ static EC_KEY* ecGenerateKey(int keylength __attribute__ ((unused))) {
+ /**
+  * Call back to ask for an ephemeral EC key for TLS_ECDHE_* cipher suites
+  */
+-static EC_KEY* tmp_ecdh_callback(SSL* ssl __attribute__ ((unused)),
+-                                 int is_export __attribute__ ((unused)),
+-                                 int keylength) {
+-    JNI_TRACE("ssl=%p tmp_ecdh_callback is_export=%d keylength=%d", ssl, is_export, keylength);
+-    AppData* appData = toAppData(ssl);
+-    if (appData->ephemeralEc.get() == NULL) {
+-        JNI_TRACE("ssl=%p tmp_ecdh_callback generating ephemeral EC key", ssl);
+-        appData->ephemeralEc.reset(ecGenerateKey(keylength));
+-    }
+-    JNI_TRACE("ssl=%p tmp_ecdh_callback => %p", ssl, appData->ephemeralEc.get());
+-    return appData->ephemeralEc.get();
+-}
+ 
+ /*
+  * public static native int SSL_CTX_new();
+@@ -1649,9 +1655,12 @@ static int NativeCrypto_SSL_CTX_new(JNIEnv* env, jclass) {
+     SSL_CTX_set_cert_verify_callback(sslCtx.get(), cert_verify_callback, NULL);
+     SSL_CTX_set_info_callback(sslCtx.get(), info_callback);
+     SSL_CTX_set_client_cert_cb(sslCtx.get(), client_cert_cb);
+-    SSL_CTX_set_tmp_rsa_callback(sslCtx.get(), tmp_rsa_callback);
+     SSL_CTX_set_tmp_dh_callback(sslCtx.get(), tmp_dh_callback);
+-    SSL_CTX_set_tmp_ecdh_callback(sslCtx.get(), tmp_ecdh_callback);
++    // OpenSSL 3 picks the (EC)DHE group itself; offer the modern ones
++    SSL_CTX_set1_groups_list(sslCtx.get(), "X25519:P-256:P-384:X448:P-521");
++    // ICS sockets are told the version range through SSL_OP_NO_*
++    SSL_CTX_set_min_proto_version(sslCtx.get(), TLS1_VERSION);
++    SSL_CTX_set_max_proto_version(sslCtx.get(), 0);
+ 
+     JNI_TRACE("NativeCrypto_SSL_CTX_new => %p", sslCtx.get());
+     return (jint) sslCtx.release();
+@@ -1739,7 +1748,7 @@ static void NativeCrypto_SSL_use_PrivateKey(JNIEnv* env, jclass,
+     }
+ 
+     JNI_TRACE("ssl=%p NativeCrypto_SSL_use_PrivateKey EVP_PKEY_type=%d",
+-              ssl, EVP_PKEY_type(privatekeyevp.get()->type));
++              ssl, EVP_PKEY_get_base_id(privatekeyevp.get()));
+     int ret = SSL_use_PrivateKey(ssl, privatekeyevp.get());
+     if (ret == 1) {
+         OWNERSHIP_TRANSFERRED(privatekeyevp);
+@@ -1827,7 +1836,7 @@ static void NativeCrypto_SSL_use_certificate(JNIEnv* env, jclass,
+             return;
+         }
+     }
+-    int chainResult = SSL_use_certificate_chain(ssl, chain.get());
++    int chainResult = SSL_set0_chain(ssl, chain.get());
+     if (chainResult == 0) {
+         throwSSLExceptionWithSslErrors(env, ssl, SSL_ERROR_NONE, "Error setting certificate chain");
+         JNI_TRACE("ssl=%p NativeCrypto_SSL_use_certificate => SSL_use_certificate_chain error",
+@@ -2027,15 +2036,10 @@ static void NativeCrypto_SSL_set_cipher_lists(JNIEnv* env, jclass,
+         return;
+     }
+ 
+-    Unique_sk_SSL_CIPHER cipherstack(sk_SSL_CIPHER_new_null());
+-    if (cipherstack.get() == NULL) {
+-        jniThrowRuntimeException(env, "sk_SSL_CIPHER_new_null failed");
+-        return;
+-    }
+-
+-    const SSL_METHOD* ssl_method = ssl->method;
+-    int num_ciphers = ssl_method->num_ciphers();
+-
++    // OpenSSL 3: TLS 1.2 and older suites go through the cipher list
++    // string, TLS 1.3 suites through SSL_set_ciphersuites
++    std::string tls12;
++    std::string tls13;
+     int length = env->GetArrayLength(cipherSuites);
+     JNI_TRACE("ssl=%p NativeCrypto_SSL_set_cipher_lists length=%d", ssl, length);
+     for (int i = 0; i < length; i++) {
+@@ -2046,33 +2050,29 @@ static void NativeCrypto_SSL_set_cipher_lists(JNIEnv* env, jclass,
+             return;
+         }
+         JNI_TRACE("ssl=%p NativeCrypto_SSL_set_cipher_lists cipherSuite=%s", ssl, c.c_str());
+-        bool found = false;
+-        for (int j = 0; j < num_ciphers; j++) {
+-            const SSL_CIPHER* cipher = ssl_method->get_cipher(j);
+-            if ((strcmp(c.c_str(), cipher->name) == 0)
+-                    && (strcmp(SSL_CIPHER_get_version(cipher), "SSLv2"))) {
+-                if (!sk_SSL_CIPHER_push(cipherstack.get(), cipher)) {
+-                    jniThrowOutOfMemoryError(env, "Unable to push cipher");
+-                    JNI_TRACE("ssl=%p NativeCrypto_SSL_set_cipher_lists => cipher push error", ssl);
+-                    return;
+-                }
+-                found = true;
+-            }
+-        }
+-        if (!found) {
+-            jniThrowException(env, "java/lang/IllegalArgumentException",
+-                              "Could not find cipher suite.");
+-            return;
++        bool isTls13 = (strcmp(c.c_str(), "TLS_AES_128_GCM_SHA256") == 0
++                        || strcmp(c.c_str(), "TLS_AES_256_GCM_SHA384") == 0
++                        || strcmp(c.c_str(), "TLS_CHACHA20_POLY1305_SHA256") == 0
++                        || strcmp(c.c_str(), "TLS_AES_128_CCM_SHA256") == 0
++                        || strcmp(c.c_str(), "TLS_AES_128_CCM_8_SHA256") == 0);
++        std::string& list = isTls13 ? tls13 : tls12;
++        if (!list.empty()) {
++            list += ":";
+         }
++        list += c.c_str();
+     }
+ 
+-    int rc = SSL_set_cipher_lists(ssl, cipherstack.get());
+-    if (rc == 0) {
++    if (!tls12.empty() && SSL_set_cipher_list(ssl, tls12.c_str()) != 1) {
+         freeOpenSslErrorState();
+         jniThrowException(env, "java/lang/IllegalArgumentException",
+                           "Illegal cipher suite strings.");
+-    } else {
+-        OWNERSHIP_TRANSFERRED(cipherstack);
++        return;
++    }
++    if (SSL_set_ciphersuites(ssl, tls13.c_str()) != 1) {
++        freeOpenSslErrorState();
++        jniThrowException(env, "java/lang/IllegalArgumentException",
++                          "Illegal TLS 1.3 cipher suite strings.");
++        return;
+     }
+ }
+ 
+@@ -2129,7 +2129,8 @@ static void NativeCrypto_SSL_set_session_creation_enabled(JNIEnv* env, jclass,
+     if (ssl == NULL) {
+         return;
+     }
+-    SSL_set_session_creation_enabled(ssl, creation_enabled);
++    // no OpenSSL 3 equivalent: remembered here, enforced after the handshake
++    SSL_set_ex_data(ssl, sessionCreationDisabledIndex(), creation_enabled ? NULL : ssl);
+ }
+ 
+ static void NativeCrypto_SSL_set_tlsext_host_name(JNIEnv* env, jclass,
+@@ -2340,6 +2341,12 @@ static jint NativeCrypto_SSL_do_handshake(JNIEnv* env, jclass,
+         JNI_TRACE("ssl=%p NativeCrypto_SSL_do_handshake unclean error => 0", ssl);
+         return 0;
+     }
++    if (SSL_get_ex_data(ssl, sessionCreationDisabledIndex()) != NULL && !SSL_session_reused(ssl)) {
++        throwSSLExceptionStr(env, "Session creation not allowed");
++        SSL_clear(ssl);
++        JNI_TRACE("ssl=%p NativeCrypto_SSL_do_handshake new session not allowed => 0", ssl);
++        return 0;
++    }
+     SSL_SESSION* ssl_session = SSL_get1_session(ssl);
+     JNI_TRACE("ssl=%p NativeCrypto_SSL_do_handshake => ssl_session=%p", ssl, ssl_session);
+     return (jint) ssl_session;
+@@ -2368,8 +2375,7 @@ static void NativeCrypto_SSL_renegotiate(JNIEnv* env, jclass, jint ssl_address)
+                                        "Problem with SSL_do_handshake after SSL_renegotiate");
+         return;
+     }
+-    // if client agrees, set ssl state and perform renegotiation
+-    ssl->state = SSL_ST_ACCEPT;
++    // if client agrees, perform renegotiation (OpenSSL 3 drives the state)
+     SSL_do_handshake(ssl);
+     JNI_TRACE("ssl=%p NativeCrypto_SSL_renegotiate =>", ssl);
+ }
+@@ -2401,7 +2407,8 @@ static jobjectArray NativeCrypto_SSL_get_certificate(JNIEnv* env, jclass, jint s
+         JNI_TRACE("ssl=%p NativeCrypto_SSL_get_certificate => NULL", ssl);
+         return NULL;
+     }
+-    STACK_OF(X509)* cert_chain = SSL_get_certificate_chain(ssl, certificate);
++    STACK_OF(X509)* cert_chain = NULL;
++    SSL_get0_chain_certs(ssl, &cert_chain);
+     for (int i=0; i<sk_X509_num(cert_chain); i++) {
+         if (!sk_X509_push(chain.get(), sk_X509_value(cert_chain, i))) {
+             jniThrowOutOfMemoryError(env, "Unable to push local certificate chain");
+@@ -2425,7 +2432,7 @@ static jobjectArray NativeCrypto_SSL_get_peer_cert_chain(JNIEnv* env, jclass, ji
+     }
+     STACK_OF(X509)* chain = SSL_get_peer_cert_chain(ssl);
+     Unique_sk_X509 chain_copy(NULL);
+-    if (ssl->server) {
++    if (SSL_is_server(ssl)) {
+         X509* x509 = SSL_get_peer_certificate(ssl);
+         if (x509 == NULL) {
+             JNI_TRACE("ssl=%p NativeCrypto_SSL_get_peer_cert_chain => NULL", ssl);
+@@ -2974,13 +2981,15 @@ static jbyteArray NativeCrypto_SSL_SESSION_session_id(JNIEnv* env, jclass,
+     if (ssl_session == NULL) {
+         return NULL;
+     }
+-    jbyteArray result = env->NewByteArray(ssl_session->session_id_length);
++    unsigned int session_id_length = 0;
++    const unsigned char* session_id = SSL_SESSION_get_id(ssl_session, &session_id_length);
++    jbyteArray result = env->NewByteArray(session_id_length);
+     if (result != NULL) {
+-        jbyte* src = reinterpret_cast<jbyte*>(ssl_session->session_id);
+-        env->SetByteArrayRegion(result, 0, ssl_session->session_id_length, src);
++        const jbyte* src = reinterpret_cast<const jbyte*>(session_id);
++        env->SetByteArrayRegion(result, 0, session_id_length, src);
+     }
+     JNI_TRACE("ssl_session=%p NativeCrypto_SSL_SESSION_session_id => %p session_id_length=%d",
+-             ssl_session, result, ssl_session->session_id_length);
++             ssl_session, result, session_id_length);
+     return result;
+ }
+ 
+@@ -3011,7 +3020,15 @@ static jstring NativeCrypto_SSL_SESSION_get_version(JNIEnv* env, jclass, jint ss
+     if (ssl_session == NULL) {
+         return NULL;
+     }
+-    const char* protocol = SSL_SESSION_get_version(ssl_session);
++    const char* protocol;
++    switch (SSL_SESSION_get_protocol_version(ssl_session)) {
++        case TLS1_3_VERSION: protocol = "TLSv1.3"; break;
++        case TLS1_2_VERSION: protocol = "TLSv1.2"; break;
++        case TLS1_1_VERSION: protocol = "TLSv1.1"; break;
++        case TLS1_VERSION:   protocol = "TLSv1";   break;
++        case SSL3_VERSION:   protocol = "SSLv3";   break;
++        default:             protocol = "unknown"; break;
++    }
+     JNI_TRACE("ssl_session=%p NativeCrypto_SSL_SESSION_get_version => %s", ssl_session, protocol);
+     return env->NewStringUTF(protocol);
+ }
+@@ -3025,7 +3042,7 @@ static jstring NativeCrypto_SSL_SESSION_cipher(JNIEnv* env, jclass, jint ssl_ses
+     if (ssl_session == NULL) {
+         return NULL;
+     }
+-    const SSL_CIPHER* cipher = ssl_session->cipher;
++    const SSL_CIPHER* cipher = SSL_SESSION_get0_cipher(ssl_session);
+     const char* name = SSL_CIPHER_get_name(cipher);
+     JNI_TRACE("ssl_session=%p NativeCrypto_SSL_SESSION_cipher => %s", ssl_session, name);
+     return env->NewStringUTF(name);
+@@ -3045,27 +3062,10 @@ static jstring NativeCrypto_SSL_SESSION_compress_meth(JNIEnv* env, jclass,
+         return NULL;
+     }
+ 
+-    int compress_meth = ssl_session->compress_meth;
+-    if (compress_meth == 0) {
+-        const char* name = "NULL";
+-        JNI_TRACE("ssl_session=%p NativeCrypto_SSL_SESSION_compress_meth => %s", ssl_session, name);
+-        return env->NewStringUTF(name);
+-    }
+-
+-    int num_comp_methods = sk_SSL_COMP_num(ssl_ctx->comp_methods);
+-    for (int i = 0; i < num_comp_methods; i++) {
+-        SSL_COMP* comp = sk_SSL_COMP_value(ssl_ctx->comp_methods, i);
+-        if (comp->id != compress_meth) {
+-            continue;
+-        }
+-        const char* name = ((comp->method && comp->method->type == NID_zlib_compression)
+-                            ? SN_zlib_compression
+-                            : (comp->name ? comp->name : "UNKNOWN"));
+-        JNI_TRACE("ssl_session=%p NativeCrypto_SSL_SESSION_compress_meth => %s", ssl_session, name);
+-        return env->NewStringUTF(name);
+-    }
+-    throwSSLExceptionStr(env, "Unknown compression method");
+-    return NULL;
++    // built with no-comp: TLS compression (CRIME) is never negotiated
++    const char* name = "NULL";
++    JNI_TRACE("ssl_session=%p NativeCrypto_SSL_SESSION_compress_meth => %s", ssl_session, name);
++    return env->NewStringUTF(name);
+ }
+ 
+ /**
+diff --git a/luni/src/main/native/sub.mk b/luni/src/main/native/sub.mk
+index 9535ce60d..bb3907c68 100644
+--- a/luni/src/main/native/sub.mk
++++ b/luni/src/main/native/sub.mk
+@@ -55,7 +55,7 @@ LOCAL_C_INCLUDES += \
+ 	external/expat/lib \
+ 	external/icu4c/common \
+ 	external/icu4c/i18n \
+-	external/openssl/include \
++	external/openssl3/include \
+ 	external/zlib
+ 
+ # Any shared/static libs that are listed here must also
+@@ -63,12 +63,12 @@ LOCAL_C_INCLUDES += \
+ # TODO: fix this requirement
+ 
+ LOCAL_SHARED_LIBRARIES += \
+-	libcrypto \
++	libcrypto3 \
+ 	libcutils \
+ 	libexpat \
+ 	libicuuc \
+ 	libicui18n \
+-	libssl \
++	libssl3 \
+ 	libutils \
+ 	libz
+ 

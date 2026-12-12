@@ -1,0 +1,35 @@
+From 9fe390421bb5ac7520939e2ee0a5ca1c43d126bd Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 05:08:19 +0100
+Subject: [PATCH] common: only ship get-prebuilts apps when they were
+ downloaded
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I95dd3bda3fdd6950a4ff4c7564aa245c9579a1bd
+---
+ config/common.mk | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/config/common.mk b/config/common.mk
+index 177feb0..fd689b5 100644
+--- a/config/common.mk
++++ b/config/common.mk
+@@ -50,10 +50,14 @@ PRODUCT_COPY_FILES += \
+     vendor/cm/prebuilt/common/bin/compcache:system/bin/compcache \
+     vendor/cm/prebuilt/common/bin/handle_compcache:system/bin/handle_compcache
+ 
++# get-prebuilts download URLs are dead: only ship these if they were fetched
++PRODUCT_COPY_FILES += \
++    $(foreach f,RomManager.apk:system/app/RomManager.apk \
++        Term.apk:system/app/Term.apk \
++        lib/armeabi/libjackpal-androidterm4.so:system/lib/libjackpal-androidterm4.so,\
++        $(if $(wildcard vendor/cm/proprietary/$(word 1,$(subst :, ,$(f)))),vendor/cm/proprietary/$(f)))
++
+ PRODUCT_COPY_FILES +=  \
+-    vendor/cm/proprietary/RomManager.apk:system/app/RomManager.apk \
+-    vendor/cm/proprietary/Term.apk:system/app/Term.apk \
+-    vendor/cm/proprietary/lib/armeabi/libjackpal-androidterm4.so:system/lib/libjackpal-androidterm4.so \
+ 	vendor/cm/prebuilt/common/apps/Superuser.apk:system/app/Superuser.apk
+ 
+ # Bring in camera effects

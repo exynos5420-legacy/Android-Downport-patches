@@ -1,0 +1,70 @@
+From d633f1ac9cd35b0ee74461cafa673bba3793cdc0 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 13:50:44 +0100
+Subject: [PATCH 09/15] EventHub: monotonic input event timestamps (JB
+ backport)
+
+The 3.4 kernel stamps evdev events with CLOCK_REALTIME unless asked for
+EVIOCSCLOCKID; ICS used the kernel time as-is, so touch events were 56
+years in the future (InputDispatcher ANR math, batching and velocity
+tracking all off; the unlock slider barely moved). Request
+CLOCK_MONOTONIC and fall back to now for implausible timestamps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I36aae64fb6a83047ee06980793528c20d2297368
+---
+ services/input/EventHub.cpp | 26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/services/input/EventHub.cpp b/services/input/EventHub.cpp
+index c527bfc25c..c72261e0b8 100644
+--- a/services/input/EventHub.cpp
++++ b/services/input/EventHub.cpp
+@@ -20,6 +20,12 @@
+ 
+ #include "EventHub.h"
+ 
++#include <time.h>
++
++#ifndef EVIOCSCLOCKID
++#define EVIOCSCLOCKID _IOW('E', 0xa0, int)  /* linux/input.h, 3.4+ kernels */
++#endif
++
+ #include <hardware_legacy/power.h>
+ 
+ #include <cutils/properties.h>
+@@ -684,6 +690,13 @@ size_t EventHub::getEvents(int timeoutMillis, RawEvent* buffer, size_t bufferSiz
+                         event->when = nsecs_t(iev.time.tv_sec) * 1000000000LL
+                                 + nsecs_t(iev.time.tv_usec) * 1000LL;
+                         LOGV("event time %lld, now %lld", event->when, now);
++                        // JB: newer kernels stamp with CLOCK_REALTIME unless
++                        // EVIOCSCLOCKID took; never trust a time in the future
++                        // or more than 10s in the past.
++                        if (event->when > now + 10 * 1000000LL
++                                || event->when < now - 10 * 1000000000LL) {
++                            event->when = now;
++                        }
+ #else
+                         event->when = now;
+ #endif
+@@ -888,6 +901,19 @@ status_t EventHub::openDeviceLocked(const char *devicePath) {
+     }
+     identifier.bus = inputId.bustype;
+     identifier.product = inputId.product;
++
++    // JB backport: event timestamps on the monotonic clock everything else
++    // uses (newer kernels default to CLOCK_REALTIME); harmless if the kernel
++    // predates EVIOCSCLOCKID.
++#ifdef EVIOCSCLOCKID
++    {
++        int clockId = CLOCK_MONOTONIC;
++        if (ioctl(fd, EVIOCSCLOCKID, &clockId)) {
++            LOGV("could not set monotonic event clock for %s: %s",
++                    devicePath, strerror(errno));
++        }
++    }
++#endif
+     identifier.vendor = inputId.vendor;
+     identifier.version = inputId.version;
+ 

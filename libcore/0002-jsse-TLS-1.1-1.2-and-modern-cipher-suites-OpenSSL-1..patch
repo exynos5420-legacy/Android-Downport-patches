@@ -1,0 +1,209 @@
+From c0e5f9e1e90badaa63a38bb2481850c5e380273a Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:32:13 +0100
+Subject: [PATCH 2/4] jsse: TLS 1.1/1.2 and modern cipher suites (OpenSSL
+ 1.0.1)
+
+Adds TLSv1.1/TLSv1.2 and the AES-GCM/SHA-2 suites, enables TLS 1.0-1.2
+by default with SSLv3 only on request, prefers ECDHE AEAD suites and
+drops RC4, DES and export suites from the defaults. Updates the
+handshake cut-through mode bit to its 1.0.1 value.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I4c417f863f0177108fd3cd5730584c463573ac14
+---
+ .../xnet/provider/jsse/NativeCrypto.java      | 93 ++++++++++++-------
+ .../jsse/OpenSSLServerSocketImpl.java         |  2 +-
+ .../xnet/provider/jsse/OpenSSLSocketImpl.java |  2 +-
+ 3 files changed, 63 insertions(+), 34 deletions(-)
+
+diff --git a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/NativeCrypto.java b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/NativeCrypto.java
+index 5e759c1aa..bc3cb6625 100644
+--- a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/NativeCrypto.java
++++ b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/NativeCrypto.java
+@@ -118,6 +118,8 @@ public final class NativeCrypto {
+ 
+     private static final String SUPPORTED_PROTOCOL_SSLV3 = "SSLv3";
+     private static final String SUPPORTED_PROTOCOL_TLSV1 = "TLSv1";
++    private static final String SUPPORTED_PROTOCOL_TLSV1_1 = "TLSv1.1";
++    private static final String SUPPORTED_PROTOCOL_TLSV1_2 = "TLSv1.2";
+ 
+     public static final Map<String, String> OPENSSL_TO_STANDARD_CIPHER_SUITES
+             = new HashMap<String, String>();
+@@ -154,6 +156,23 @@ public final class NativeCrypto {
+     static {
+         // Note these are added in priority order
+         add("SSL_RSA_WITH_RC4_128_MD5",              "RC4-MD5");
++        // TLS 1.2 (OpenSSL 1.0.1)
++        add("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", "ECDHE-ECDSA-AES128-GCM-SHA256");
++        add("TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", "ECDHE-ECDSA-AES256-GCM-SHA384");
++        add("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",   "ECDHE-RSA-AES128-GCM-SHA256");
++        add("TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",   "ECDHE-RSA-AES256-GCM-SHA384");
++        add("TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",     "DHE-RSA-AES128-GCM-SHA256");
++        add("TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",     "DHE-RSA-AES256-GCM-SHA384");
++        add("TLS_RSA_WITH_AES_128_GCM_SHA256",         "AES128-GCM-SHA256");
++        add("TLS_RSA_WITH_AES_256_GCM_SHA384",         "AES256-GCM-SHA384");
++        add("TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256", "ECDHE-ECDSA-AES128-SHA256");
++        add("TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384", "ECDHE-ECDSA-AES256-SHA384");
++        add("TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",   "ECDHE-RSA-AES128-SHA256");
++        add("TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",   "ECDHE-RSA-AES256-SHA384");
++        add("TLS_DHE_RSA_WITH_AES_128_CBC_SHA256",     "DHE-RSA-AES128-SHA256");
++        add("TLS_DHE_RSA_WITH_AES_256_CBC_SHA256",     "DHE-RSA-AES256-SHA256");
++        add("TLS_RSA_WITH_AES_128_CBC_SHA256",         "AES128-SHA256");
++        add("TLS_RSA_WITH_AES_256_CBC_SHA256",         "AES256-SHA256");
+         add("SSL_RSA_WITH_RC4_128_SHA",              "RC4-SHA");
+         add("TLS_RSA_WITH_AES_128_CBC_SHA",          "AES128-SHA");
+         add("TLS_RSA_WITH_AES_256_CBC_SHA",          "AES256-SHA");
+@@ -251,52 +270,46 @@ public final class NativeCrypto {
+     }
+ 
+     // SSL mode from ssl.h
+-    public static final long SSL_MODE_HANDSHAKE_CUTTHROUGH = 0x00000040L;
++    public static final long SSL_MODE_HANDSHAKE_CUTTHROUGH = 0x00000020L; // OpenSSL 1.0.1
+ 
+     // SSL options from ssl.h
+     public static final long SSL_OP_NO_TICKET      = 0x00004000L;
+     public static final long SSL_OP_NO_COMPRESSION = 0x00020000L;
+     public static final long SSL_OP_NO_SSLv3       = 0x02000000L;
+     public static final long SSL_OP_NO_TLSv1       = 0x04000000L;
++    public static final long SSL_OP_NO_TLSv1_2     = 0x08000000L;
++    public static final long SSL_OP_NO_TLSv1_1     = 0x10000000L;
+ 
+     public static native int SSL_CTX_new();
+ 
+     public static String[] getDefaultCipherSuites() {
+         return new String[] {
+-            "SSL_RSA_WITH_RC4_128_MD5",
+-            "SSL_RSA_WITH_RC4_128_SHA",
+-            "TLS_RSA_WITH_AES_128_CBC_SHA",
+-            "TLS_RSA_WITH_AES_256_CBC_SHA",
+-            "TLS_ECDH_ECDSA_WITH_RC4_128_SHA",
+-            "TLS_ECDH_ECDSA_WITH_AES_128_CBC_SHA",
+-            "TLS_ECDH_ECDSA_WITH_AES_256_CBC_SHA",
+-            "TLS_ECDH_RSA_WITH_RC4_128_SHA",
+-            "TLS_ECDH_RSA_WITH_AES_128_CBC_SHA",
+-            "TLS_ECDH_RSA_WITH_AES_256_CBC_SHA",
+-            "TLS_ECDHE_ECDSA_WITH_RC4_128_SHA",
++            // forward secret AEAD first; no RC4, DES or export suites
++            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
++            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
++            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
++            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
++            "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
++            "TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
++            "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
++            "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
++            "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
++            "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+             "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+-            "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+-            "TLS_ECDHE_RSA_WITH_RC4_128_SHA",
+             "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
++            "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+             "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
++            "TLS_DHE_RSA_WITH_AES_128_CBC_SHA256",
++            "TLS_DHE_RSA_WITH_AES_256_CBC_SHA256",
+             "TLS_DHE_RSA_WITH_AES_128_CBC_SHA",
+             "TLS_DHE_RSA_WITH_AES_256_CBC_SHA",
+-            "TLS_DHE_DSS_WITH_AES_128_CBC_SHA",
+-            "TLS_DHE_DSS_WITH_AES_256_CBC_SHA",
++            "TLS_RSA_WITH_AES_128_GCM_SHA256",
++            "TLS_RSA_WITH_AES_256_GCM_SHA384",
++            "TLS_RSA_WITH_AES_128_CBC_SHA256",
++            "TLS_RSA_WITH_AES_256_CBC_SHA256",
++            "TLS_RSA_WITH_AES_128_CBC_SHA",
++            "TLS_RSA_WITH_AES_256_CBC_SHA",
+             "SSL_RSA_WITH_3DES_EDE_CBC_SHA",
+-            "TLS_ECDH_ECDSA_WITH_3DES_EDE_CBC_SHA",
+-            "TLS_ECDH_RSA_WITH_3DES_EDE_CBC_SHA",
+-            "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+-            "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+-            "SSL_DHE_RSA_WITH_3DES_EDE_CBC_SHA",
+-            "SSL_DHE_DSS_WITH_3DES_EDE_CBC_SHA",
+-            "SSL_RSA_WITH_DES_CBC_SHA",
+-            "SSL_DHE_RSA_WITH_DES_CBC_SHA",
+-            "SSL_DHE_DSS_WITH_DES_CBC_SHA",
+-            "SSL_RSA_EXPORT_WITH_RC4_40_MD5",
+-            "SSL_RSA_EXPORT_WITH_DES40_CBC_SHA",
+-            "SSL_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA",
+-            "SSL_DHE_DSS_EXPORT_WITH_DES40_CBC_SHA",
+             TLS_EMPTY_RENEGOTIATION_INFO_SCSV
+         };
+     }
+@@ -348,7 +361,14 @@ public final class NativeCrypto {
+     public static native long SSL_clear_options(int ssl, long options);
+ 
+     public static String[] getSupportedProtocols() {
+-        return new String[] { SUPPORTED_PROTOCOL_SSLV3, SUPPORTED_PROTOCOL_TLSV1 };
++        return new String[] { SUPPORTED_PROTOCOL_SSLV3, SUPPORTED_PROTOCOL_TLSV1,
++                              SUPPORTED_PROTOCOL_TLSV1_1, SUPPORTED_PROTOCOL_TLSV1_2 };
++    }
++
++    /** SSLv3 is supported on request but off by default (POODLE). */
++    public static String[] getDefaultProtocols() {
++        return new String[] { SUPPORTED_PROTOCOL_TLSV1, SUPPORTED_PROTOCOL_TLSV1_1,
++                              SUPPORTED_PROTOCOL_TLSV1_2 };
+     }
+ 
+     public static void setEnabledProtocols(int ssl, String[] protocols) {
+@@ -356,7 +376,8 @@ public final class NativeCrypto {
+         // openssl uses negative logic letting you disable protocols.
+         // so first, assume we need to set all (disable all) and clear none (enable none).
+         // in the loop, selectively move bits from set to clear (from disable to enable)
+-        long optionsToSet = (SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1);
++        long optionsToSet = (SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1
++                             | SSL_OP_NO_TLSv1_1 | SSL_OP_NO_TLSv1_2);
+         long optionsToClear = 0;
+         for (int i = 0; i < protocols.length; i++) {
+             String protocol = protocols[i];
+@@ -366,6 +387,12 @@ public final class NativeCrypto {
+             } else if (protocol.equals(SUPPORTED_PROTOCOL_TLSV1)) {
+                 optionsToSet &= ~SSL_OP_NO_TLSv1;
+                 optionsToClear |= SSL_OP_NO_TLSv1;
++            } else if (protocol.equals(SUPPORTED_PROTOCOL_TLSV1_1)) {
++                optionsToSet &= ~SSL_OP_NO_TLSv1_1;
++                optionsToClear |= SSL_OP_NO_TLSv1_1;
++            } else if (protocol.equals(SUPPORTED_PROTOCOL_TLSV1_2)) {
++                optionsToSet &= ~SSL_OP_NO_TLSv1_2;
++                optionsToClear |= SSL_OP_NO_TLSv1_2;
+             } else {
+                 // error checked by checkEnabledProtocols
+                 throw new IllegalStateException();
+@@ -386,7 +413,9 @@ public final class NativeCrypto {
+                 throw new IllegalArgumentException("protocols[" + i + "] == null");
+             }
+             if ((!protocol.equals(SUPPORTED_PROTOCOL_SSLV3))
+-                    && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1))) {
++                    && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1))
++                    && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1_1))
++                    && (!protocol.equals(SUPPORTED_PROTOCOL_TLSV1_2))) {
+                 throw new IllegalArgumentException("protocol " + protocol
+                                                    + " is not supported");
+             }
+diff --git a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLServerSocketImpl.java b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLServerSocketImpl.java
+index 20219e082..decd3e70c 100644
+--- a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLServerSocketImpl.java
++++ b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLServerSocketImpl.java
+@@ -33,7 +33,7 @@ import javax.net.ssl.SSLException;
+  */
+ public class OpenSSLServerSocketImpl extends javax.net.ssl.SSLServerSocket {
+     private final SSLParametersImpl sslParameters;
+-    private String[] enabledProtocols = NativeCrypto.getSupportedProtocols();
++    private String[] enabledProtocols = NativeCrypto.getDefaultProtocols();
+     private String[] enabledCipherSuites = NativeCrypto.getDefaultCipherSuites();
+     private String[] enabledCompressionMethods = NativeCrypto.getDefaultCompressionMethods();
+ 
+diff --git a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
+index d4681ae6e..1b7c5b4d4 100644
+--- a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
++++ b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
+@@ -171,7 +171,7 @@ public class OpenSSLSocketImpl
+      */
+     private void init(SSLParametersImpl sslParameters) throws IOException {
+         init(sslParameters,
+-             NativeCrypto.getSupportedProtocols(),
++             NativeCrypto.getDefaultProtocols(),
+              NativeCrypto.getDefaultCipherSuites(),
+              NativeCrypto.getDefaultCompressionMethods());
+     }

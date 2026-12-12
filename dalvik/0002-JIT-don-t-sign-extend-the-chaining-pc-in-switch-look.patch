@@ -1,0 +1,57 @@
+From 3cc7986f76fd3e1504c941bd51a192449e942839 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 14:42:29 +0100
+Subject: [PATCH 2/2] JIT: don't sign-extend the chaining pc in switch lookups
+
+findPackedSwitchIndex/findSparseSwitchIndex return the chaining cell pc
+in the low word and, for cases past MAX_CHAINED_SWITCH_CASES, the
+branch offset in the high word, which the overflow pad doubles and adds
+to the switch dPC. chainingPC was a signed int, so with the JIT code
+cache mapped above 2GB (as on the 3.4 kernel of chagalllte) the cast to
+u8 filled the high word with ones: every overflow case jumped to
+dPC - 2, the instruction before the switch, which re-ran the switch
+forever (Settings hanging at 100% CPU in TextView.<init>).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ia085f40038c714fc74b22111d4bf646aef8052d0
+---
+ vm/compiler/codegen/arm/CodegenDriver.cpp | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/vm/compiler/codegen/arm/CodegenDriver.cpp b/vm/compiler/codegen/arm/CodegenDriver.cpp
+index f5560d383..fb7fdf8cf 100644
+--- a/vm/compiler/codegen/arm/CodegenDriver.cpp
++++ b/vm/compiler/codegen/arm/CodegenDriver.cpp
+@@ -2868,7 +2868,8 @@ static s8 findPackedSwitchIndex(const u2* switchData, int testVal, int pc)
+     int jumpIndex;
+     int caseDPCOffset = 0;
+     /* In Thumb mode pc is 4 ahead of the "mov r2, pc" instruction */
+-    int chainingPC = (pc + 4) & ~3;
++    /* unsigned: the code cache may sit above 2GB, see the return below */
++    u4 chainingPC = ((u4) pc + 4) & ~3;
+ 
+     /*
+      * Packed switch data format:
+@@ -2907,6 +2908,12 @@ static s8 findPackedSwitchIndex(const u2* switchData, int testVal, int pc)
+     }
+ 
+     chainingPC += jumpIndex * CHAIN_CELL_NORMAL_SIZE;
++    /*
++     * chainingPC must not be sign-extended into the high word, which the
++     * overflow pad adds (doubled) to the switch dPC: with the code cache
++     * above 2GB a signed pc turned every overflow case into a jump to
++     * dPC - 2, re-running the switch forever.
++     */
+     return (((s8) caseDPCOffset) << 32) | (u8) chainingPC;
+ }
+ 
+@@ -2916,7 +2923,7 @@ static s8 findSparseSwitchIndex(const u2* switchData, int testVal, int pc)
+     int size;
+     const int *keys;
+     const int *entries;
+-    int chainingPC = (pc + 4) & ~3;
++    u4 chainingPC = ((u4) pc + 4) & ~3;
+     int i;
+ 
+     /*

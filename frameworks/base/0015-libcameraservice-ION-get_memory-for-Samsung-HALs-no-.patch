@@ -1,0 +1,170 @@
+From 5a0a5f65630f9d2d1ddd012d71b181ebcae6abbd Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 16:18:54 +0100
+Subject: [PATCH 15/15] libcameraservice: ION get_memory for Samsung HALs, no
+ focus deadlock
+
+BOARD_CAMERA_ION_HEAP_FD: Samsung KitKat HALs queue get_memory buffers to
+V4L2 as dmabuf and read the buffer fd back through the "user" argument.
+Allocate those from the ION system heap and return the fd (ashmem fds are
+rejected: "invalid dmabuf fd", so still capture never started).
+
+stopPreview: mask CAMERA_MSG_FOCUS on the client while the HAL stops; a
+continuous-AF notify from the preview thread the HAL waits for spun in
+lockIfMessageWanted on mLock, deadlocking the app's onPictureTaken.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ic80fc823df56e5bf7673a5229198e0129ed8d363
+---
+ services/camera/libcameraservice/Android.mk   |  4 +
+ .../CameraHardwareInterface.h                 | 77 +++++++++++++++++++
+ .../camera/libcameraservice/CameraService.cpp | 12 ++-
+ 3 files changed, 92 insertions(+), 1 deletion(-)
+
+diff --git a/services/camera/libcameraservice/Android.mk b/services/camera/libcameraservice/Android.mk
+index 631d2a6e49..fa19af2a44 100644
+--- a/services/camera/libcameraservice/Android.mk
++++ b/services/camera/libcameraservice/Android.mk
+@@ -21,6 +21,10 @@ LOCAL_SHARED_LIBRARIES:= \
+ 
+ LOCAL_MODULE:= libcameraservice
+ 
++ifeq ($(BOARD_CAMERA_ION_HEAP_FD),true)
++LOCAL_CFLAGS += -DBOARD_CAMERA_ION_HEAP_FD
++endif
++
+ ifeq ($(BOARD_CAMERA_DEFER_PREVIEW),true)
+ LOCAL_CFLAGS += -DBOARD_CAMERA_DEFER_PREVIEW
+ endif
+diff --git a/services/camera/libcameraservice/CameraHardwareInterface.h b/services/camera/libcameraservice/CameraHardwareInterface.h
+index 0352af3c42..98aa200462 100755
+--- a/services/camera/libcameraservice/CameraHardwareInterface.h
++++ b/services/camera/libcameraservice/CameraHardwareInterface.h
+@@ -28,6 +28,11 @@
+ #include <camera/CameraParameters.h>
+ #include <system/window.h>
+ #include <hardware/camera.h>
++#ifdef BOARD_CAMERA_ION_HEAP_FD
++#include <fcntl.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++#endif
+ 
+ namespace android {
+ 
+@@ -547,6 +552,77 @@ private:
+         camera_memory_t handle;
+     };
+ 
++#ifdef BOARD_CAMERA_ION_HEAP_FD
++    /*
++     * Samsung KitKat camera HALs queue get_memory buffers to V4L2 as dmabuf
++     * and take the buffer's fd back through the "user" argument (an int *).
++     * Allocate those from the ION system heap (an ashmem fd is rejected by
++     * the kernel) with the exynos ION ioctls, as stock libion_exynos does.
++     */
++    struct ExynosIonAlloc {
++        size_t len;
++        size_t align;
++        unsigned int heap_mask;
++        unsigned int flags;
++        void *handle;
++    };
++    struct ExynosIonFd {
++        void *handle;
++        int fd;
++    };
++
++    static int __alloc_ion_fd(size_t size)
++    {
++        int client = open("/dev/ion", O_RDONLY);
++        if (client < 0) {
++            LOGE("%s: open /dev/ion failed", __FUNCTION__);
++            return -1;
++        }
++        ExynosIonAlloc alloc;
++        alloc.len = (size + 4095) & ~4095;
++        alloc.align = 0;
++        alloc.heap_mask = 1 << 0;   /* ION_HEAP_SYSTEM_MASK */
++        alloc.flags = 0;
++        alloc.handle = NULL;
++        int shareFd = -1;
++        if (ioctl(client, _IOWR('I', 0, ExynosIonAlloc), &alloc) >= 0) {
++            ExynosIonFd share;
++            share.handle = alloc.handle;
++            share.fd = -1;
++            if (ioctl(client, _IOWR('I', 4, ExynosIonFd), &share) >= 0)
++                shareFd = share.fd;
++            /* the shared dmabuf fd keeps the buffer; drop the handle */
++            ioctl(client, _IOWR('I', 1, void *), &alloc.handle);
++        }
++        close(client);
++        if (shareFd < 0)
++            LOGE("%s: ION alloc of %u bytes failed", __FUNCTION__, size);
++        return shareFd;
++    }
++
++    static camera_memory_t* __get_memory(int fd, size_t buf_size, uint_t num_bufs,
++                                         void *user)
++    {
++        CameraHeapMemory *mem;
++        int *heapFd = static_cast<int *>(user);
++        if (fd < 0 && heapFd != NULL) {
++            int ionFd = __alloc_ion_fd(buf_size * num_bufs);
++            if (ionFd < 0)
++                return NULL;
++            mem = new CameraHeapMemory(ionFd, buf_size, num_bufs);
++            close(ionFd);   /* MemoryHeapBase keeps its own dup */
++            *heapFd = mem->mHeap->getHeapID();
++        } else if (fd < 0) {
++            mem = new CameraHeapMemory(buf_size, num_bufs);
++        } else {
++            mem = new CameraHeapMemory(fd, buf_size, num_bufs);
++            if (heapFd != NULL)
++                *heapFd = mem->mHeap->getHeapID();
++        }
++        mem->incStrong(mem);
++        return &mem->handle;
++    }
++#else
+     static camera_memory_t* __get_memory(int fd, size_t buf_size, uint_t num_bufs,
+                                          void *user __attribute__((unused)))
+     {
+@@ -558,6 +634,7 @@ private:
+         mem->incStrong(mem);
+         return &mem->handle;
+     }
++#endif
+ 
+     static void __put_memory(camera_memory_t *data)
+     {
+diff --git a/services/camera/libcameraservice/CameraService.cpp b/services/camera/libcameraservice/CameraService.cpp
+index 49a4c03168..4e0a5298fa 100644
+--- a/services/camera/libcameraservice/CameraService.cpp
++++ b/services/camera/libcameraservice/CameraService.cpp
+@@ -752,13 +752,23 @@ status_t CameraService::Client::startRecordingMode() {
+ void CameraService::Client::stopPreview() {
+     LOG1("stopPreview (pid %d)", getCallingPid());
+     disableMsgType(CAMERA_MSG_PREVIEW_METADATA);
++    // A HAL may still send CAMERA_MSG_FOCUS (continuous AF) from the preview
++    // thread that its stopPreview waits for; lockIfMessageWanted would then
++    // spin on mLock, held here, forever. Drop focus messages while stopping
++    // (client side only, the HAL keeps it enabled) and restore after.
++    bool focusWanted = (android_atomic_and(~CAMERA_MSG_FOCUS, &mMsgEnabled)
++            & CAMERA_MSG_FOCUS) != 0;
+     Mutex::Autolock lock(mLock);
+-    if (checkPidAndHardware() != NO_ERROR) return;
++    if (checkPidAndHardware() != NO_ERROR) {
++        if (focusWanted) android_atomic_or(CAMERA_MSG_FOCUS, &mMsgEnabled);
++        return;
++    }
+ 
+ 
+     disableMsgType(CAMERA_MSG_PREVIEW_FRAME);
+     mDeferredPreview = false;
+     mHardware->stopPreview();
++    if (focusWanted) android_atomic_or(CAMERA_MSG_FOCUS, &mMsgEnabled);
+ 
+     mPreviewBuffer.clear();
+ }

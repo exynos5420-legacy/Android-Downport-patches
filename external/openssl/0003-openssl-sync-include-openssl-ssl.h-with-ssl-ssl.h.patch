@@ -1,0 +1,31 @@
+From b675e4ddb5b1e5787fb6457612146b6e4fc13234 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:47:38 +0100
+Subject: [PATCH 3/3] openssl: sync include/openssl/ssl.h with ssl/ssl.h
+
+The CVE-2015-0204 backport made SSL_OP_EPHEMERAL_RSA a no-op only in
+ssl/ssl.h.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I4bb89ffd57ebaa532d016fafc219e6dba7920708
+---
+ include/openssl/ssl.h | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/include/openssl/ssl.h b/include/openssl/ssl.h
+index 89d5267..6ef0259 100644
+--- a/include/openssl/ssl.h
++++ b/include/openssl/ssl.h
+@@ -590,9 +590,8 @@ struct ssl_session_st
+ #define SSL_OP_SINGLE_ECDH_USE				0x00080000L
+ /* If set, always create a new key when using tmp_dh parameters */
+ #define SSL_OP_SINGLE_DH_USE				0x00100000L
+-/* Set to always use the tmp_rsa key when doing RSA operations,
+- * even when this violates protocol specs */
+-#define SSL_OP_EPHEMERAL_RSA				0x00200000L
++/* Does nothing: retained for compatibiity */
++#define SSL_OP_EPHEMERAL_RSA				0x0
+ /* Set on servers to choose the cipher according to the server's
+  * preferences */
+ #define SSL_OP_CIPHER_SERVER_PREFERENCE			0x00400000L

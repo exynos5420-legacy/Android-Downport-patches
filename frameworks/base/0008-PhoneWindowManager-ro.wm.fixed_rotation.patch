@@ -1,0 +1,37 @@
+From e2adf664b1f6e0d4f5c21567c30bc9c8f4b7a76a Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 13:47:22 +0100
+Subject: [PATCH 08/15] PhoneWindowManager: ro.wm.fixed_rotation
+
+Always use the given rotation; for displays that can't rotate layers in
+hardware with software GLES, where every rotated frame is composited on
+the CPU.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Id3cb0dadd0e5c2818af2e037513efb9f98053616
+---
+ .../android/internal/policy/impl/PhoneWindowManager.java  | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/policy/src/com/android/internal/policy/impl/PhoneWindowManager.java b/policy/src/com/android/internal/policy/impl/PhoneWindowManager.java
+index 933a3a3e58..1a98cec09a 100755
+--- a/policy/src/com/android/internal/policy/impl/PhoneWindowManager.java
++++ b/policy/src/com/android/internal/policy/impl/PhoneWindowManager.java
+@@ -3497,8 +3497,16 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         }
+     }
+ 
++    /* ro.wm.fixed_rotation: always use this rotation (e.g. 0 to keep the
++     * panel's native orientation when the display can't rotate layers in
++     * hardware); -1 (default) for normal rotation handling */
++    private final int mFixedRotation = SystemProperties.getInt("ro.wm.fixed_rotation", -1);
++
+     @Override
+     public int rotationForOrientationLw(int orientation, int lastRotation) {
++        if (mFixedRotation >= Surface.ROTATION_0 && mFixedRotation <= Surface.ROTATION_270) {
++            return mFixedRotation;
++        }
+         if (false) {
+             Slog.v(TAG, "rotationForOrientationLw(orient="
+                         + orientation + ", last=" + lastRotation

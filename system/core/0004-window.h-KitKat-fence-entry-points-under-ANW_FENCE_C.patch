@@ -1,0 +1,127 @@
+From 0716a627dad57f0e11b6203305bc938d6a40be33 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 07:10:19 +0100
+Subject: [PATCH 4/6] window.h: KitKat fence entry points under
+ ANW_FENCE_COMPAT
+
+KitKat vendor GLES drivers (Mali) call dequeueBuffer/queueBuffer/
+cancelBuffer with fence fds from the slots after cancelBuffer. With
+BOARD_USES_ANW_FENCE_COMPAT those slots (ICS reserved_proc) become the
+fence entry points, set up by the ANativeWindow constructor on top of
+the ICS hooks: dequeue returns a ready buffer (lockBuffer done, fence
+-1), queue/cancel wait for and close the passed fence.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Id8534cacf15ea365a7b37794c67fc9e64aba63ee
+---
+ include/system/window.h | 79 ++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 78 insertions(+), 1 deletion(-)
+
+diff --git a/include/system/window.h b/include/system/window.h
+index a6a4d18..73f8c0a 100644
+--- a/include/system/window.h
++++ b/include/system/window.h
+@@ -26,6 +26,20 @@
+ #include <string.h>
+ #endif
+ 
++#ifdef ANW_FENCE_COMPAT
++/* BOARD_USES_ANW_FENCE_COMPAT: KitKat fence entry points for vendor EGL */
++#include <errno.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/types.h>
++#ifndef SYNC_IOC_WAIT
++#define SYNC_IOC_WAIT _IOW('>', 0, __s32)  /* kernel sync driver */
++#endif
++#endif
++
++#ifdef __cplusplus
++#endif
++
+ __BEGIN_DECLS
+ 
+ /*****************************************************************************/
+@@ -307,8 +321,58 @@ struct ANativeWindow
+         common.magic = ANDROID_NATIVE_WINDOW_MAGIC;
+         common.version = sizeof(ANativeWindow);
+         memset(common.reserved, 0, sizeof(common.reserved));
++#ifdef ANW_FENCE_COMPAT
++        dequeueBuffer_fence = fence_dequeueBuffer;
++        queueBuffer_fence = fence_queueBuffer;
++        cancelBuffer_fence = fence_cancelBuffer;
++#endif
+     }
+ 
++#ifdef ANW_FENCE_COMPAT
++    /*
++     * KitKat fence semantics on top of the ICS hooks: dequeued buffers are
++     * returned ready (lockBuffer already done, fence -1); fences passed in
++     * on queue/cancel are waited for and closed before the ICS hook runs.
++     */
++    static int fence_wait(int fenceFd) {
++        if (fenceFd < 0) {
++            return 0;
++        }
++        __s32 timeout = -1;
++        int err;
++        do {
++            err = ioctl(fenceFd, SYNC_IOC_WAIT, &timeout);
++        } while (err < 0 && errno == EINTR);
++        err = (err < 0) ? -errno : 0;
++        close(fenceFd);
++        return err;
++    }
++    static int fence_dequeueBuffer(struct ANativeWindow* window,
++            struct ANativeWindowBuffer** buffer, int* fenceFd) {
++        int err = window->dequeueBuffer(window, buffer);
++        if (fenceFd != NULL) {
++            *fenceFd = -1;
++        }
++        if (err == 0 && window->lockBuffer != NULL) {
++            err = window->lockBuffer(window, *buffer);
++        }
++        return err;
++    }
++    static int fence_queueBuffer(struct ANativeWindow* window,
++            struct ANativeWindowBuffer* buffer, int fenceFd) {
++        fence_wait(fenceFd);
++        return window->queueBuffer(window, buffer);
++    }
++    static int fence_cancelBuffer(struct ANativeWindow* window,
++            struct ANativeWindowBuffer* buffer, int fenceFd) {
++        fence_wait(fenceFd);
++        if (window->cancelBuffer == NULL) {
++            return -ENOSYS;
++        }
++        return window->cancelBuffer(window, buffer);
++    }
++#endif
++
+     /* Implement the methods that sp<ANativeWindow> expects so that it
+        can be used to automatically refcount ANativeWindow's. */
+     void incStrong(const void* id) const {
+@@ -443,8 +507,21 @@ struct ANativeWindow
+     int     (*cancelBuffer)(struct ANativeWindow* window,
+                 struct ANativeWindowBuffer* buffer);
+ 
+-
++#ifdef ANW_FENCE_COMPAT
++    /*
++     * KitKat ABI: these take the slots after cancelBuffer, where KitKat
++     * has dequeueBuffer/queueBuffer/cancelBuffer with fence fds (the ICS
++     * hooks above are its *_DEPRECATED ones). Set by the constructor.
++     */
++    int     (*dequeueBuffer_fence)(struct ANativeWindow* window,
++                struct ANativeWindowBuffer** buffer, int* fenceFd);
++    int     (*queueBuffer_fence)(struct ANativeWindow* window,
++                struct ANativeWindowBuffer* buffer, int fenceFd);
++    int     (*cancelBuffer_fence)(struct ANativeWindow* window,
++                struct ANativeWindowBuffer* buffer, int fenceFd);
++#else
+     void* reserved_proc[2];
++#endif
+ };
+ 
+  /* Backwards compatibility: use ANativeWindow (struct ANativeWindow in C).

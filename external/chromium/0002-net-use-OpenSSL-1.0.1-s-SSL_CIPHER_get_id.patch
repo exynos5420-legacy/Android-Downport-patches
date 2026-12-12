@@ -1,0 +1,26 @@
+From e882ae8e708e7c8aa0bda36c9f286e1bf25bfae7 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:59:05 +0100
+Subject: [PATCH 2/2] net: use OpenSSL 1.0.1's SSL_CIPHER_get_id
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Icb243cbb435c3073e7bd5f9fcb24ee2475ac57ae
+---
+ net/socket/ssl_client_socket_openssl.cc | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/net/socket/ssl_client_socket_openssl.cc b/net/socket/ssl_client_socket_openssl.cc
+index f8114b68..6ea97948 100644
+--- a/net/socket/ssl_client_socket_openssl.cc
++++ b/net/socket/ssl_client_socket_openssl.cc
+@@ -43,7 +43,9 @@ const int kSessionCacheTimeoutSeconds = 60 * 60;
+ const size_t kSessionCacheMaxEntires = 1024;
+ 
+ // This method doesn't seemed to have made it into the OpenSSL headers.
++#if OPENSSL_VERSION_NUMBER < 0x10001000L  // in OpenSSL 1.0.1
+ unsigned long SSL_CIPHER_get_id(const SSL_CIPHER* cipher) { return cipher->id; }
++#endif
+ 
+ // Used for encoding the |connection_status| field of an SSLInfo object.
+ int EncodeSSLConnectionStatus(int cipher_suite,

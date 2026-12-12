@@ -1,0 +1,30 @@
+From cc65cc894cc29b8203c88081479f138af300a965 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 07:10:19 +0100
+Subject: [PATCH 2/3] config: BOARD_USES_ANW_FENCE_COMPAT -> -DANW_FENCE_COMPAT
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ibd237e319898437879b626444d4e1593b114e096
+---
+ core/config.mk | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/core/config.mk b/core/config.mk
+index f8a316fc..32f17967 100644
+--- a/core/config.mk
++++ b/core/config.mk
+@@ -144,6 +144,13 @@ include $(board_config_mk)
+ TARGET_DEVICE_DIR := $(patsubst %/,%,$(dir $(board_config_mk)))
+ board_config_mk :=
+ 
++# KitKat ANativeWindow fence entry points for KitKat vendor EGL/GLES
++# drivers (system/window.h). Changes the struct layout, so it has to be a
++# global define.
++ifeq ($(BOARD_USES_ANW_FENCE_COMPAT),true)
++COMMON_GLOBAL_CFLAGS += -DANW_FENCE_COMPAT
++endif
++
+ # Clean up/verify variables defined by the board config file.
+ TARGET_BOOTLOADER_BOARD_NAME := $(strip $(TARGET_BOOTLOADER_BOARD_NAME))
+ TARGET_CPU_ABI := $(strip $(TARGET_CPU_ABI))

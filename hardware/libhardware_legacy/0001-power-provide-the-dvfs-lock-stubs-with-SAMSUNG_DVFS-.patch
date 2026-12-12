@@ -1,0 +1,26 @@
+From b3b99dad52c1054ca723a486681ffd4c6bfe1267 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:05:54 +0100
+Subject: [PATCH] power: provide the dvfs lock stubs with SAMSUNG_DVFS (as
+ CM11)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: I1c8632fb13a30d07cfee567a45c6c98fde8011ed
+---
+ power/power.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/power/power.c b/power/power.c
+index d6320cb..a85f642 100644
+--- a/power/power.c
++++ b/power/power.c
+@@ -195,7 +195,7 @@ set_screen_state(int on)
+     return 0;
+ }
+ 
+-#ifdef EXYNOS4X12_ENHANCEMENTS
++#if defined(EXYNOS4X12_ENHANCEMENTS) || defined(SAMSUNG_DVFS)
+ void acquire_dvfs_lock()
+ {
+ }

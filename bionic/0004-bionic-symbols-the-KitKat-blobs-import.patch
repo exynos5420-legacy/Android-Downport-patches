@@ -1,0 +1,74 @@
+From 1212b393cb0b349846a2eae8f6d98907b0ce51f1 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 07:01:33 +0100
+Subject: [PATCH 4/5] bionic: symbols the KitKat blobs import
+
+libm: __isnanf/__isnan aliases (gpsd). libc: out-of-line abs/labs/llabs
+(libGLES_mali) and the __aeabi_lasr/llsl/llsr libgcc helpers.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ibf34ea305a040b954f097b8ffd2953bace49371a
+---
+ libc/Android.mk                      | 1 +
+ libc/arch-arm/bionic/libgcc_compat.c | 3 +++
+ libc/bionic/abs.c                    | 8 ++++++++
+ libm/src/s_isnan.c                   | 4 ++++
+ 4 files changed, 16 insertions(+)
+ create mode 100644 libc/bionic/abs.c
+
+diff --git a/libc/Android.mk b/libc/Android.mk
+index bff636fc..b6b6d489 100644
+--- a/libc/Android.mk
++++ b/libc/Android.mk
+@@ -250,6 +250,7 @@ libc_common_src_files := \
+ 	tzcode/strptime.c \
+ 	bionic/__set_errno.c \
+ 	bionic/__fortify_chk.c \
++	bionic/abs.c \
+ 	bionic/cpuacct.c \
+ 	bionic/arc4random.c \
+ 	bionic/basename.c \
+diff --git a/libc/arch-arm/bionic/libgcc_compat.c b/libc/arch-arm/bionic/libgcc_compat.c
+index d184566c..83a913a6 100644
+--- a/libc/arch-arm/bionic/libgcc_compat.c
++++ b/libc/arch-arm/bionic/libgcc_compat.c
+@@ -113,6 +113,9 @@
+     XX(__aeabi_l2d)          \
+     XX(__aeabi_l2f)          \
+     XX(__aeabi_lmul)         \
++    XX(__aeabi_lasr)         \
++    XX(__aeabi_llsl)         \
++    XX(__aeabi_llsr)         \
+     XX(__aeabi_ui2d)         \
+     XX(__aeabi_ui2f)         \
+     XX(__aeabi_ul2d)         \
+diff --git a/libc/bionic/abs.c b/libc/bionic/abs.c
+new file mode 100644
+index 00000000..a544f7b2
+--- /dev/null
++++ b/libc/bionic/abs.c
+@@ -0,0 +1,8 @@
++/*
++ * Out-of-line abs/labs/llabs. ICS's <stdlib.h> only has inline versions;
++ * KitKat blobs (libGLES_mali) import abs from libc. Deliberately does not
++ * include <stdlib.h>, whose static inline definitions would clash.
++ */
++int abs(int n) { return (n < 0) ? -n : n; }
++long labs(long n) { return (n < 0) ? -n : n; }
++long long llabs(long long n) { return (n < 0) ? -n : n; }
+diff --git a/libm/src/s_isnan.c b/libm/src/s_isnan.c
+index f76352d8..02f73840 100644
+--- a/libm/src/s_isnan.c
++++ b/libm/src/s_isnan.c
+@@ -51,6 +51,10 @@ isnanf(float f)
+ 	return (u.bits.exp == 255 && u.bits.man != 0);
+ }
+ 
++/* glibc-style names the KitKat blobs link against (gpsd) */
++int __isnanf(float) __attribute__((alias("isnanf")));
++int __isnan(double) __attribute__((alias("isnan")));
++
+ int
+ __isnanl(long double e)
+ {

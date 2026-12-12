@@ -1,0 +1,28 @@
+From 117cca535eb2d9eb00167ec5cb680e90bcdd3f07 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:05:54 +0100
+Subject: [PATCH 2/2] camera: add preview_stream_ops.set_timestamp (from JB)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Ibe48e6c8cdfe236741b7d4a7b6f7c0eaf99c092f
+---
+ include/hardware/camera.h | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/include/hardware/camera.h b/include/hardware/camera.h
+index 4d25023..4058c30 100644
+--- a/include/hardware/camera.h
++++ b/include/hardware/camera.h
+@@ -109,6 +109,11 @@ typedef struct preview_stream_ops {
+                 int *count);
+     int (*lock_buffer)(struct preview_stream_ops* w,
+                 buffer_handle_t* buffer);
++    // Timestamps are measured in nanoseconds, and must be comparable
++    // and monotonically increasing between two frames in the same
++    // preview stream. They do not need to be comparable between
++    // consecutive or parallel preview streams, cameras, or app runs.
++    int (*set_timestamp)(struct preview_stream_ops *w, int64_t timestamp);
+ } preview_stream_ops_t;
+ 
+ struct camera_device;

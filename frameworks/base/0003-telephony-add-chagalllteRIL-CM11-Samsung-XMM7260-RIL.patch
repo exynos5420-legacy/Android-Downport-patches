@@ -1,0 +1,397 @@
+From c5320561d6896cfb78e31930cc2254da5a9f51e3 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 06:21:12 +0100
+Subject: [PATCH 03/15] telephony: add chagalllteRIL (CM11 Samsung XMM7260 RIL
+ class, ported to ICS)
+
+Samsung dial/call list/SIM status layouts, 6-element network scan
+results, and the RIL v7+ SIM_REFRESH parcel without an int count.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7
+Change-Id: Icc50316e7ec8f18c74b8880a588808412ec6aaa5
+---
+ .../internal/telephony/chagalllteRIL.java     | 374 ++++++++++++++++++
+ 1 file changed, 374 insertions(+)
+ create mode 100644 telephony/java/com/android/internal/telephony/chagalllteRIL.java
+
+diff --git a/telephony/java/com/android/internal/telephony/chagalllteRIL.java b/telephony/java/com/android/internal/telephony/chagalllteRIL.java
+new file mode 100644
+index 0000000000..87d6724e33
+--- /dev/null
++++ b/telephony/java/com/android/internal/telephony/chagalllteRIL.java
+@@ -0,0 +1,374 @@
++/*
++ * Copyright (C) 2014 The CyanogenMod Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.internal.telephony;
++
++import static com.android.internal.telephony.RILConstants.*;
++
++import android.content.Context;
++import android.os.AsyncResult;
++import android.os.Message;
++import android.os.Parcel;
++import android.os.SystemProperties;
++import android.telephony.PhoneNumberUtils;
++import android.telephony.SignalStrength;
++import android.telephony.SmsManager;
++
++import java.util.ArrayList;
++import java.util.Collections;
++
++/**
++ * RIL customization for the Galaxy Tab S 10.5 LTE (chagalllte, XMM7260).
++ *
++ * The CM11 chagalllteRIL ported to the ICS telephony framework. It talks to
++ * the KK libsec-ril through the CM11 Samsung libril, which reports
++ * RIL_VERSION 8 and uses the Samsung xmm7260 call and dial layouts.
++ *
++ * {@hide}
++ */
++public class chagalllteRIL extends RIL {
++
++    static final boolean RILJ_LOGD = true;
++    static final boolean RILJ_LOGV = true;
++
++    /* Samsung requests/unsolicited responses (Samsung libril tables) */
++    private static final int RIL_REQUEST_DIAL_EMERGENCY_CALL = 10016;
++    private static final int RIL_UNSOL_AM = 11010;
++
++    /* elements per operator in QUERY_AVAILABLE_NETWORKS (Samsung: 6) */
++    private final int mQANElements;
++
++    public chagalllteRIL(Context context, int networkMode, int cdmaSubscription) {
++        super(context, networkMode, cdmaSubscription);
++        mQANElements = SystemProperties.getInt("ro.ril.telephony.mqanelements", 4);
++    }
++
++    /* ---------------------------------------------------------------- */
++    /* Requests                                                         */
++    /* ---------------------------------------------------------------- */
++
++    public void
++    acceptCall(int index, Message result) {
++        RILRequest rr = RILRequest.obtain(RIL_REQUEST_ANSWER, result);
++
++        if (RILJ_LOGD) riljLog(rr.serialString() + "> " + requestToString(rr.mRequest));
++        rr.mp.writeInt(1);
++        rr.mp.writeInt(index);
++
++        send(rr);
++    }
++
++    @Override
++    public void
++    acceptCall(Message result) {
++        acceptCall(0, result);
++    }
++
++    /**
++     *  Translates EF_SMS status bits to a status value compatible with
++     *  SMS AT commands.  See TS 27.005 3.1.
++     */
++    private int translateStatus(int status) {
++        switch (status & 0x7) {
++            case SmsManager.STATUS_ON_ICC_READ:
++                return 1;
++            case SmsManager.STATUS_ON_ICC_UNREAD:
++                return 0;
++            case SmsManager.STATUS_ON_ICC_SENT:
++                return 3;
++            case SmsManager.STATUS_ON_ICC_UNSENT:
++                return 2;
++        }
++
++        // Default to READ.
++        return 1;
++    }
++
++    @Override
++    public void
++    writeSmsToSim(int status, String smsc, String pdu, Message response) {
++        status = translateStatus(status);
++
++        RILRequest rr = RILRequest.obtain(RIL_REQUEST_WRITE_SMS_TO_SIM, response);
++
++        rr.mp.writeInt(status);
++        rr.mp.writeString(pdu);
++        rr.mp.writeString(smsc);
++        rr.mp.writeInt(255);     /* Samsung */
++
++        if (RILJ_LOGV) {
++            riljLog(rr.serialString() + "> " + requestToString(rr.mRequest) + " " + status);
++        }
++
++        send(rr);
++    }
++
++    @Override
++    public void
++    dial(String address, int clirMode, UUSInfo uusInfo, Message result) {
++        if (PhoneNumberUtils.isEmergencyNumber(address)) {
++            dialEmergencyCall(address, clirMode, result);
++            return;
++        }
++
++        RILRequest rr = RILRequest.obtain(RIL_REQUEST_DIAL, result);
++
++        rr.mp.writeString(address);
++        rr.mp.writeInt(clirMode);
++        rr.mp.writeInt(0);     // CallDetails.call_type
++        rr.mp.writeInt(1);     // CallDetails.call_domain
++        rr.mp.writeString(""); // CallDetails.getCsvFromExtras
++
++        if (uusInfo == null) {
++            rr.mp.writeInt(0); // UUS information is absent
++        } else {
++            rr.mp.writeInt(1); // UUS information is present
++            rr.mp.writeInt(uusInfo.getType());
++            rr.mp.writeInt(uusInfo.getDcs());
++            rr.mp.writeByteArray(uusInfo.getUserData());
++        }
++
++        if (RILJ_LOGD) riljLog(rr.serialString() + "> " + requestToString(rr.mRequest));
++
++        send(rr);
++    }
++
++    private void
++    dialEmergencyCall(String address, int clirMode, Message result) {
++        RILRequest rr = RILRequest.obtain(RIL_REQUEST_DIAL_EMERGENCY_CALL, result);
++
++        rr.mp.writeString(address);
++        rr.mp.writeInt(clirMode);
++        rr.mp.writeInt(0);        // CallDetails.call_type
++        rr.mp.writeInt(3);        // CallDetails.call_domain
++        rr.mp.writeString("");    // CallDetails.getCsvFromExtra
++        rr.mp.writeInt(0);        // Unknown
++
++        if (RILJ_LOGD) riljLog(rr.serialString() + "> " + requestToString(rr.mRequest));
++
++        send(rr);
++    }
++
++    /* ---------------------------------------------------------------- */
++    /* Responses                                                        */
++    /* ---------------------------------------------------------------- */
++
++    @Override
++    protected Object
++    responseIccCardStatus(Parcel p) {
++        IccCardApplication ca;
++
++        IccCardStatus status = new IccCardStatus();
++        status.setCardState(p.readInt());
++        status.setUniversalPinState(p.readInt());
++        status.setGsmUmtsSubscriptionAppIndex(p.readInt());
++        status.setCdmaSubscriptionAppIndex(p.readInt());
++        status.setImsSubscriptionAppIndex(p.readInt());
++
++        int numApplications = p.readInt();
++
++        // limit to maximum allowed applications
++        if (numApplications > IccCardStatus.CARD_MAX_APPS) {
++            numApplications = IccCardStatus.CARD_MAX_APPS;
++        }
++        status.setNumApplications(numApplications);
++
++        for (int i = 0 ; i < numApplications ; i++) {
++            ca = new IccCardApplication();
++            ca.app_type       = ca.AppTypeFromRILInt(p.readInt());
++            ca.app_state      = ca.AppStateFromRILInt(p.readInt());
++            ca.perso_substate = ca.PersoSubstateFromRILInt(p.readInt());
++            ca.aid            = p.readString();
++            ca.app_label      = p.readString();
++            ca.pin1_replaced  = p.readInt();
++            ca.pin1           = ca.PinStateFromRILInt(p.readInt());
++            ca.pin2           = ca.PinStateFromRILInt(p.readInt());
++            p.readInt(); // pin1_num_retries
++            p.readInt(); // puk1_num_retries
++            p.readInt(); // pin2_num_retries
++            p.readInt(); // puk2_num_retries
++            p.readInt(); // perso_unblock_retries
++            status.addApplication(ca);
++        }
++        return status;
++    }
++
++    @Override
++    protected Object
++    responseCallList(Parcel p) {
++        int num;
++        ArrayList<DriverCall> response;
++        DriverCall dc;
++
++        num = p.readInt();
++        response = new ArrayList<DriverCall>(num);
++
++        for (int i = 0 ; i < num ; i++) {
++            dc = new DriverCall();
++
++            dc.state = DriverCall.stateFromCLCC(p.readInt());
++            dc.index = p.readInt() & 0xff;
++            dc.TOA = p.readInt();
++            dc.isMpty = (0 != p.readInt());
++            dc.isMT = (0 != p.readInt());
++            dc.als = p.readInt();
++            dc.isVoice = (0 != p.readInt());
++
++            boolean isVideo = (0 != p.readInt());   // Samsung
++            int call_type = p.readInt();            // Samsung CallDetails
++            int call_domain = p.readInt();          // Samsung CallDetails
++            String csv = p.readString();            // Samsung CallDetails
++
++            dc.isVoicePrivacy = (0 != p.readInt());
++            dc.number = p.readString();
++            dc.numberPresentation = DriverCall.presentationFromCLIP(p.readInt());
++            dc.name = p.readString();
++            dc.namePresentation = p.readInt();
++
++            int uusInfoPresent = p.readInt();
++            if (uusInfoPresent == 1) {
++                dc.uusInfo = new UUSInfo();
++                dc.uusInfo.setType(p.readInt());
++                dc.uusInfo.setDcs(p.readInt());
++                byte[] userData = p.createByteArray();
++                dc.uusInfo.setUserData(userData);
++                riljLogv(String.format("Incoming UUS : type=%d, dcs=%d, length=%d",
++                                dc.uusInfo.getType(), dc.uusInfo.getDcs(),
++                                dc.uusInfo.getUserData().length));
++            } else {
++                riljLogv("Incoming UUS : NOT present!");
++            }
++
++            // Make sure there's a leading + on addresses with a TOA of 145
++            dc.number = PhoneNumberUtils.stringFromStringAndTOA(dc.number, dc.TOA);
++
++            response.add(dc);
++
++            if (dc.isVoicePrivacy) {
++                mVoicePrivacyOnRegistrants.notifyRegistrants();
++                riljLog("InCall VoicePrivacy is enabled");
++            } else {
++                mVoicePrivacyOffRegistrants.notifyRegistrants();
++                riljLog("InCall VoicePrivacy is disabled");
++            }
++        }
++
++        Collections.sort(response);
++
++        return response;
++    }
++
++    @Override
++    protected Object
++    responseSignalStrength(Parcel p) {
++        /* the Samsung libril writes the 12 RIL v6 values */
++        int gsmSignalStrength = p.readInt() & 0xff;
++        int gsmBitErrorRate = p.readInt();
++        int cdmaDbm = p.readInt();
++        int cdmaEcio = p.readInt();
++        int evdoDbm = p.readInt();
++        int evdoEcio = p.readInt();
++        int evdoSnr = p.readInt();
++        int lteSignalStrength = p.readInt();
++        int lteRsrp = p.readInt();
++        int lteRsrq = p.readInt();
++        int lteRssnr = p.readInt();
++        int lteCqi = p.readInt();
++
++        if ((lteSignalStrength & 0xff) == 255 || lteSignalStrength == 99) {
++            lteSignalStrength = 99;
++            lteRsrp = -1;
++            lteRsrq = -1;
++            lteRssnr = SignalStrength.INVALID_SNR;
++            lteCqi = -1;
++        } else {
++            lteSignalStrength &= 0xff;
++        }
++
++        if (RILJ_LOGD)
++            riljLog("gsmSignalStrength:" + gsmSignalStrength + " gsmBitErrorRate:" + gsmBitErrorRate
++                    + " lteSignalStrength:" + lteSignalStrength + " lteRsrp:" + lteRsrp
++                    + " lteRsrq:" + lteRsrq + " lteRssnr:" + lteRssnr + " lteCqi:" + lteCqi);
++
++        return new SignalStrength(gsmSignalStrength, gsmBitErrorRate, cdmaDbm, cdmaEcio,
++                evdoDbm, evdoEcio, evdoSnr, lteSignalStrength, lteRsrp, lteRsrq,
++                lteRssnr, lteCqi, true);
++    }
++
++    @Override
++    protected Object
++    responseOperatorInfos(Parcel p) {
++        String strings[] = (String [])responseStrings(p);
++        ArrayList<OperatorInfo> ret;
++
++        if (strings.length % mQANElements != 0) {
++            throw new RuntimeException(
++                "RIL_REQUEST_QUERY_AVAILABLE_NETWORKS: invalid response. Got "
++                + strings.length + " strings, expected multiple of " + mQANElements);
++        }
++
++        ret = new ArrayList<OperatorInfo>(strings.length / mQANElements);
++
++        for (int i = 0 ; i < strings.length ; i += mQANElements) {
++            ret.add(new OperatorInfo(strings[i+0], strings[i+1], strings[i+2],
++                    strings[i+3]));
++        }
++
++        return ret;
++    }
++
++    @Override
++    protected void
++    processUnsolicited(Parcel p) {
++        int dataPosition = p.dataPosition();
++        int response = p.readInt();
++
++        switch (response) {
++            case RIL_UNSOL_SIM_REFRESH: {
++                /*
++                 * RIL v7+ libril sends result, ef_id and an aid string
++                 * without the int-array count the ICS SIM code reads.
++                 */
++                int[] ret = new int[2];
++                ret[0] = p.readInt();
++                ret[1] = p.readInt();
++                p.readString(); // aid
++                if (RILJ_LOGD) unsljLogRet(response, ret);
++                if (mIccRefreshRegistrants != null) {
++                    mIccRefreshRegistrants.notifyRegistrants(new AsyncResult(null, ret, null));
++                }
++                return;
++            }
++
++            case RIL_UNSOL_AM: {
++                String amString = p.readString();
++                riljLog("Ignoring RIL_UNSOL_AM: " + amString);
++                return;
++            }
++
++            default:
++                if (response >= 11000) {
++                    /* other Samsung unsolicited responses: not used here */
++                    riljLog("Ignoring Samsung unsolicited response " + response);
++                    return;
++                }
++                // Rewind the Parcel and let the base class handle it
++                p.setDataPosition(dataPosition);
++                super.processUnsolicited(p);
++                return;
++        }
++    }
++}
