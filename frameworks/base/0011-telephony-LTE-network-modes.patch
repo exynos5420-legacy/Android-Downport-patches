@@ -1,0 +1,67 @@
+From 762466ef59acb3869ca001a6b23422a819ab85af Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Sat, 12 Dec 2026 04:24:43 +0100
+Subject: [PATCH 11/11] telephony: LTE network modes
+
+- NETWORK_MODE_LTE_* (8-11, as in ICS) and their Phone.NT_MODE_* names
+- the default mode comes from ro.telephony.default_network, as in ICS
+- GsmServiceStateTracker names the LTE data radio technology
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: Iaeaeef16d43db133fda23f4fc83509778d81a08a
+---
+ telephony/java/com/android/internal/telephony/Phone.java | 4 ++++
+ .../com/android/internal/telephony/RILConstants.java     | 9 ++++++++-
+ .../internal/telephony/gsm/GsmServiceStateTracker.java   | 3 +++
+ 3 files changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/telephony/java/com/android/internal/telephony/Phone.java b/telephony/java/com/android/internal/telephony/Phone.java
+index 26380573a..d6edc37a1 100644
+--- a/telephony/java/com/android/internal/telephony/Phone.java
++++ b/telephony/java/com/android/internal/telephony/Phone.java
+@@ -192,6 +192,10 @@ public interface Phone {
+     int NT_MODE_CDMA_NO_EVDO = RILConstants.NETWORK_MODE_CDMA_NO_EVDO;
+     int NT_MODE_EVDO_NO_CDMA = RILConstants.NETWORK_MODE_EVDO_NO_CDMA;
+     int NT_MODE_GLOBAL       = RILConstants.NETWORK_MODE_GLOBAL;
++    int NT_MODE_LTE_CDMA_EVDO = RILConstants.NETWORK_MODE_LTE_CDMA_EVDO;
++    int NT_MODE_LTE_GSM_WCDMA = RILConstants.NETWORK_MODE_LTE_GSM_WCDMA;
++    int NT_MODE_LTE_CMDA_EVDO_GSM_WCDMA = RILConstants.NETWORK_MODE_LTE_CMDA_EVDO_GSM_WCDMA;
++    int NT_MODE_LTE_ONLY     = RILConstants.NETWORK_MODE_LTE_ONLY;
+ 
+     int PREFERRED_NT_MODE    = RILConstants.PREFERRED_NETWORK_MODE;
+ 
+diff --git a/telephony/java/com/android/internal/telephony/RILConstants.java b/telephony/java/com/android/internal/telephony/RILConstants.java
+index 0686791b1..ec03fb085 100644
+--- a/telephony/java/com/android/internal/telephony/RILConstants.java
++++ b/telephony/java/com/android/internal/telephony/RILConstants.java
+@@ -66,7 +66,14 @@ public interface RILConstants {
+     int NETWORK_MODE_EVDO_NO_CDMA   = 6; /* EvDo only */
+     int NETWORK_MODE_GLOBAL         = 7; /* GSM/WCDMA, CDMA, and EvDo (auto mode, according to PRL)
+                                             AVAILABLE Application Settings menu*/
+-    int PREFERRED_NETWORK_MODE      = NETWORK_MODE_WCDMA_PREF;
++    /* LTE modes (ril.h v6+; ICS values) */
++    int NETWORK_MODE_LTE_CDMA_EVDO  = 8; /* LTE, CDMA and EvDo */
++    int NETWORK_MODE_LTE_GSM_WCDMA  = 9; /* LTE, GSM/WCDMA */
++    int NETWORK_MODE_LTE_CMDA_EVDO_GSM_WCDMA = 10; /* LTE, CDMA, EvDo, GSM/WCDMA */
++    int NETWORK_MODE_LTE_ONLY       = 11; /* LTE only */
++    /* default for new installs: ro.telephony.default_network, as in ICS */
++    int PREFERRED_NETWORK_MODE      = android.os.SystemProperties.getInt(
++            "ro.telephony.default_network", NETWORK_MODE_WCDMA_PREF);
+ 
+     /* CDMA subscription source. See ril.h RIL_REQUEST_CDMA_SET_SUBSCRIPTION */
+     int SUBSCRIPTION_FROM_RUIM      = 0; /* CDMA subscription from RUIM when available */
+diff --git a/telephony/java/com/android/internal/telephony/gsm/GsmServiceStateTracker.java b/telephony/java/com/android/internal/telephony/gsm/GsmServiceStateTracker.java
+index 81e73364d..74f2e3dfa 100644
+--- a/telephony/java/com/android/internal/telephony/gsm/GsmServiceStateTracker.java
++++ b/telephony/java/com/android/internal/telephony/gsm/GsmServiceStateTracker.java
+@@ -872,6 +872,9 @@ final class GsmServiceStateTracker extends ServiceStateTracker {
+             case DATA_ACCESS_HSPAP:
+                 ret = "HSPA+";
+                 break;
++            case DATA_ACCESS_LTE:
++                ret = "LTE";
++                break;
+             default:
+                 Log.e(LOG_TAG, "Wrong network type: " + Integer.toString(type));
+                 break;

@@ -1,7 +1,7 @@
 From 1ebf0169d63d027826cecffa1fefd04d82c079a3 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Sat, 12 Dec 2026 02:49:24 +0100
-Subject: [PATCH 07/10] stagefright: Exynos MFC OMX components (chagalllte)
+Subject: [PATCH 07/11] stagefright: Exynos MFC OMX components (chagalllte)
 
 - OMX_IVCommon: OMX_COLOR_FormatAndroidOpaque, OMX_SEC_COLOR_FormatNV12Tiled
 - list OMX.Exynos.{AVC,MPEG4,H263}.{Decoder,Encoder}
