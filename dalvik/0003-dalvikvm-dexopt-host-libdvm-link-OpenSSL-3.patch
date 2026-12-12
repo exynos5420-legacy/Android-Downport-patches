@@ -1,0 +1,68 @@
+From 22e0e9adb1000cc9a801edea7eee92a3cba1e9a0 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 16:29:27 +0100
+Subject: [PATCH 3/3] dalvikvm, dexopt, host libdvm: link OpenSSL 3
+
+libnativehelper uses libcrypto3/libssl3 now; the host libdvm, dalvikvm and
+dexopt (host and target) still named the old OpenSSL, so a clean build
+failed to link the host VM and the VM binaries loaded both libraries.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I6b9549c16e0fc99fde48c26386a9196d92373d9a
+---
+ dalvikvm/Android.mk | 4 ++--
+ dexopt/Android.mk   | 4 ++--
+ vm/Android.mk       | 2 +-
+ 3 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/dalvikvm/Android.mk b/dalvikvm/Android.mk
+index b7dda0ff..0401c06d 100644
+--- a/dalvikvm/Android.mk
++++ b/dalvikvm/Android.mk
+@@ -38,7 +38,7 @@ LOCAL_C_INCLUDES := $(dalvikvm_c_includes)
+ 
+ LOCAL_SHARED_LIBRARIES := \
+     libdvm \
+-    libssl \
++    libssl3 \
+     libz
+ 
+ LOCAL_MODULE_TAGS := optional
+@@ -64,7 +64,7 @@ ifeq ($(WITH_HOST_DALVIK),true)
+         LOCAL_LDLIBS := -lffi -lssl -lcrypto -lz -lsqlite3
+     else
+         LOCAL_LDLIBS += -ldl -lpthread
+-        LOCAL_SHARED_LIBRARIES += libdvm libcrypto libicuuc libicui18n libssl
++        LOCAL_SHARED_LIBRARIES += libdvm libcrypto3 libicuuc libicui18n libssl3
+     endif
+ 
+     LOCAL_MODULE_TAGS := optional
+diff --git a/dexopt/Android.mk b/dexopt/Android.mk
+index 3bb98a55..f58b5d33 100644
+--- a/dexopt/Android.mk
++++ b/dexopt/Android.mk
+@@ -28,9 +28,9 @@ local_c_includes := \
+ 		$(JNI_H_INCLUDE)
+ 
+ local_shared_libraries := \
+-		libssl \
++		libssl3 \
+ 		libdvm \
+-		libcrypto \
++		libcrypto3 \
+ 		libicuuc \
+ 		libicui18n
+ 
+diff --git a/vm/Android.mk b/vm/Android.mk
+index 31106397..757d8469 100644
+--- a/vm/Android.mk
++++ b/vm/Android.mk
+@@ -105,7 +105,7 @@ ifeq ($(WITH_HOST_DALVIK),true)
+ 
+     include $(LOCAL_PATH)/Dvm.mk
+ 
+-    LOCAL_SHARED_LIBRARIES += libcrypto libssl libicuuc libicui18n
++    LOCAL_SHARED_LIBRARIES += libcrypto3 libssl3 libicuuc libicui18n
+ 
+     LOCAL_LDLIBS := -lpthread -ldl
+     ifeq ($(HOST_OS),linux)

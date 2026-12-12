@@ -1,0 +1,94 @@
+From 3c750311bc04f8f5c1b2ed645b65fecabfe0a34b Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 16:29:27 +0100
+Subject: [PATCH 19/19] keyguard: arm the fingerprint sensor once the screen is
+ on
+
+GB resumes the unlock screen at screen on before PowerManager reports the
+screen on, so the screen-off check skipped every arming after the first
+unlock. Wait for ACTION_SCREEN_ON instead; never armed with the screen off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Id869d9773612d38b23b3c34f1d6389e264b02816
+---
+ .../policy/impl/KeyguardFingerprint.java      | 39 ++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 2 deletions(-)
+
+diff --git a/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+index 60c35fc9e..5ada48640 100644
+--- a/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
++++ b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+@@ -16,7 +16,10 @@
+ 
+ package com.android.internal.policy.impl;
+ 
++import android.content.BroadcastReceiver;
+ import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
+ import android.hardware.fingerprint.FingerprintManager;
+ import android.os.Handler;
+ import android.os.PowerManager;
+@@ -52,6 +55,7 @@ class KeyguardFingerprint {
+     private final Host mHost;
+     private final Handler mHandler = new Handler();
+     private boolean mListening;
++    private boolean mWaitingForScreen;
+ 
+     /** Set once the pattern/PIN/password was entered since boot. */
+     private static boolean sCredentialEntered;
+@@ -86,12 +90,15 @@ class KeyguardFingerprint {
+             return;
+         }
+         // GB shows the keyguard (and resumes its screen) as the screen goes
+-        // off: an armed sensor holds a wake lock, so only arm it while the
+-        // screen is on. onResume() runs again at screen on.
++        // off, and resumes it again at screen on before PowerManager reports
++        // the screen on. An armed sensor holds a wake lock: arm it only once
++        // the screen is on, waiting for SCREEN_ON if need be.
+         PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
+         if (pm != null && !pm.isScreenOn()) {
++            waitForScreenOn();
+             return;
+         }
++        stopWaitingForScreen();
+         long lockout = mFpm.getLockoutRemaining();
+         if (lockout > 0) {
+             showHint(FingerprintManager.getErrorString(mContext,
+@@ -104,8 +111,36 @@ class KeyguardFingerprint {
+         showHint(getHint());
+     }
+ 
++    private final BroadcastReceiver mScreenOnReceiver = new BroadcastReceiver() {
++        @Override
++        public void onReceive(Context context, Intent intent) {
++            stopWaitingForScreen();
++            start();
++        }
++    };
++
++    private void waitForScreenOn() {
++        if (!mWaitingForScreen) {
++            mWaitingForScreen = true;
++            mContext.registerReceiver(mScreenOnReceiver,
++                    new IntentFilter(Intent.ACTION_SCREEN_ON), null, mHandler);
++        }
++    }
++
++    private void stopWaitingForScreen() {
++        if (mWaitingForScreen) {
++            mWaitingForScreen = false;
++            try {
++                mContext.unregisterReceiver(mScreenOnReceiver);
++            } catch (IllegalArgumentException e) {
++                // already gone
++            }
++        }
++    }
++
+     /** Call from the screen's onPause() and cleanUp(). */
+     void stop() {
++        stopWaitingForScreen();
+         mHandler.removeCallbacks(mRetry);
+         mHandler.removeCallbacks(mRestore);
+         if (mListening) {

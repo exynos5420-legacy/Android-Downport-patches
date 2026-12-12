@@ -1,7 +1,7 @@
 From 893ffb667f4c6794ae9c4dbb42e5e97cfc5e58a2 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 18:52:44 +0100
-Subject: [PATCH 03/18] telephony: chagalllteRIL for the XMM7260/KitKat
+Subject: [PATCH 03/19] telephony: chagalllteRIL for the XMM7260/KitKat
  libsec-ril on GB
 
 CM9 port's RIL subclass adapted to GB: v7 card status, RADIO_STATE_ON

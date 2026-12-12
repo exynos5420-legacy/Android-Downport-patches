@@ -1,7 +1,7 @@
 From fa516e452b43ca3bfc512f91ee7167080e436e70 Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 14:09:38 +0100
-Subject: [PATCH 17/18] fingerprint: no matching while the screen is off
+Subject: [PATCH 17/19] fingerprint: no matching while the screen is off
 
 An armed sensor keeps its SPI clock and a wake lock (vfsspi_wake_lock),
 which kept the device out of deep sleep: GB shows the keyguard and resumes
