@@ -1,7 +1,7 @@
 From ddf63bc366e7a09ad458bb8987997cbbaa0fb88b Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Sat, 12 Dec 2026 03:11:54 +0100
-Subject: [PATCH 08/13] stagefright: RGB565 output from the Exynos decoders
+Subject: [PATCH 08/15] stagefright: RGB565 output from the Exynos decoders
 
 OMXCodec asks the OMX.Exynos decoders for RGB565 (converted on the
 GScaler); ColorConverter passes RGB565 through to the software renderer.

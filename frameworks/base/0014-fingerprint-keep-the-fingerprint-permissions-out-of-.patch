@@ -1,0 +1,41 @@
+From 19337bd99f301e0f68e5046e0bb067e1fc9a4b2a Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 13:29:15 +0100
+Subject: [PATCH 14/15] fingerprint: keep the fingerprint permissions out of
+ the public API
+
+USE_FINGERPRINT and MANAGE_FINGERPRINT are @hide like the rest of the
+backport; otherwise checkapi (part of the full build) fails on the new
+android.Manifest.permission fields.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: Ibc3c15bf40994d0b273f1c20dcc3293ed05201cd
+---
+ core/res/AndroidManifest.xml | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/core/res/AndroidManifest.xml b/core/res/AndroidManifest.xml
+index 5516caa3b..35b54b220 100644
+--- a/core/res/AndroidManifest.xml
++++ b/core/res/AndroidManifest.xml
+@@ -483,7 +483,8 @@
+         android:label="@string/permlab_vibrate"
+         android:description="@string/permdesc_vibrate" />
+ 
+-    <!-- Allows an app to use the fingerprint sensor (Android 6.0 backport) -->
++    <!-- Allows an app to use the fingerprint sensor (Android 6.0 backport)
++         @hide not in the platform API before 6.0 -->
+     <permission android:name="android.permission.USE_FINGERPRINT"
+         android:permissionGroup="android.permission-group.HARDWARE_CONTROLS"
+         android:protectionLevel="normal"
+@@ -491,7 +492,8 @@
+         android:description="@string/permdesc_useFingerprint" />
+ 
+     <!-- Allows enrolling and removing fingerprint templates. Not for use by
+-         third-party applications. -->
++         third-party applications.
++         @hide not in the platform API before 6.0 -->
+     <permission android:name="android.permission.MANAGE_FINGERPRINT"
+         android:permissionGroup="android.permission-group.SYSTEM_TOOLS"
+         android:protectionLevel="signature"

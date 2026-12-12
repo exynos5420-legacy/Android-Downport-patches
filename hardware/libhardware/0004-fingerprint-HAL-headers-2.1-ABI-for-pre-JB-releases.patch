@@ -1,7 +1,7 @@
 From 8278eca5e5ba7975a4d986b491915b2f489049f1 Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 13:06:11 +0100
-Subject: [PATCH 4/4] fingerprint: HAL headers (2.1 ABI) for pre-JB releases
+Subject: [PATCH 4/5] fingerprint: HAL headers (2.1 ABI) for pre-JB releases
 
 - fingerprint.h and hw_auth_token.h from Android 7.x
 - HARDWARE_MODULE_API_VERSION fallbacks: pre-JB hw_module_t keeps the

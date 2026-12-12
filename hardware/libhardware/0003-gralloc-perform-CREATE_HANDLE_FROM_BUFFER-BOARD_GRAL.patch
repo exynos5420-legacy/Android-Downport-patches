@@ -1,7 +1,7 @@
 From 2400f0baccf598ee1319b05e61c1906a860adf06 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Sat, 12 Dec 2026 02:55:00 +0100
-Subject: [PATCH 3/4] gralloc: perform CREATE_HANDLE_FROM_BUFFER
+Subject: [PATCH 3/5] gralloc: perform CREATE_HANDLE_FROM_BUFFER
  (BOARD_GRALLOC_EXYNOS_CAMERA_HANDLES)
 
 Wrap client heaps in a handle so SurfaceFlinger's LayerBuffer scales
