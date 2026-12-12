@@ -1,0 +1,214 @@
+From db505ed1c9c0ad459c038bbdf15994e454ec7cb9 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Sat, 12 Dec 2026 03:20:33 +0100
+Subject: [PATCH 09/10] stagefright: MP4 presentation timestamps from ctts
+ (BOARD_USE_MP4_CTTS)
+
+Non-OMAP GB timestamps MP4 samples with their decode time. Hardware
+decoders return B-frame streams in display order, so the frames carried
+non-monotonic timestamps and AwesomePlayer dropped every other one (1080p
+High profile at 15 of 30 fps). Apply the composition offsets (ctts v0/v1),
+relative to the first sample's since GB ignores the edit list.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I56c17072f10b19d9c5b41bbe9547f1afeb51bad7
+---
+ media/libstagefright/Android.mk            |  4 ++
+ media/libstagefright/MPEG4Extractor.cpp    | 21 ++++++
+ media/libstagefright/SampleTable.cpp       | 75 ++++++++++++++++++++++
+ media/libstagefright/include/SampleTable.h | 13 ++++
+ 4 files changed, 113 insertions(+)
+
+diff --git a/media/libstagefright/Android.mk b/media/libstagefright/Android.mk
+index e1ef76679..888bbef50 100644
+--- a/media/libstagefright/Android.mk
++++ b/media/libstagefright/Android.mk
+@@ -5,6 +5,10 @@ include frameworks/base/media/libstagefright/codecs/common/Config.mk
+ ifeq ($(TARGET_BOARD_PLATFORM),omap4)
+ LOCAL_CFLAGS += -DTARGET_OMAP4 -DARM_4K_PAGE_SIZE=4096
+ endif
++ifeq ($(BOARD_USE_MP4_CTTS),true)
++# MP4 'ctts' presentation timestamps (B-frames on hardware decoders)
++LOCAL_CFLAGS += -DSTAGEFRIGHT_MP4_CTTS
++endif
+ LOCAL_SRC_FILES:=                         \
+         AMRExtractor.cpp                  \
+         AMRWriter.cpp                     \
+diff --git a/media/libstagefright/MPEG4Extractor.cpp b/media/libstagefright/MPEG4Extractor.cpp
+index cea799840..23ddc9f55 100644
+--- a/media/libstagefright/MPEG4Extractor.cpp
++++ b/media/libstagefright/MPEG4Extractor.cpp
+@@ -1129,6 +1129,21 @@ status_t MPEG4Extractor::parseChunk(off_t *offset, int depth) {
+             break;
+         }
+ 
++#if defined(STAGEFRIGHT_MP4_CTTS) && !defined(OMAP_ENHANCEMENT)
++        case FOURCC('c', 't', 't', 's'):
++        {
++            // a broken table only costs B-frame timestamps: ignore it
++            status_t err =
++                mLastTrack->sampleTable->setCompositionTimeToSampleParams(
++                        data_offset, chunk_data_size);
++            if (err != OK) {
++                LOGW("ignoring malformed ctts (%d)", err);
++            }
++
++            *offset += chunk_size;
++            break;
++        }
++#endif
+ #ifdef OMAP_ENHANCEMENT
+         case FOURCC('c', 't', 't', 's'):
+         {
+@@ -2072,6 +2087,9 @@ status_t MPEG4Source::read(
+                 dts += mSampleTable->mTimeToSampleCtts[mCurrentSampleIndex];
+             }
+ #endif
++#if defined(STAGEFRIGHT_MP4_CTTS) && !defined(OMAP_ENHANCEMENT)
++            dts += mSampleTable->getCompositionTimeOffset(mCurrentSampleIndex);
++#endif
+ 
+             mBuffer->set_range(0, size);
+             mBuffer->meta_data()->clear();
+@@ -2232,6 +2250,9 @@ status_t MPEG4Source::read(
+         if(mSampleTable->mTimeToSampleCtts)
+             dts = dts + mSampleTable->mTimeToSampleCtts[mCurrentSampleIndex];
+ #endif
++#if defined(STAGEFRIGHT_MP4_CTTS) && !defined(OMAP_ENHANCEMENT)
++        dts += mSampleTable->getCompositionTimeOffset(mCurrentSampleIndex);
++#endif
+ 
+         mBuffer->meta_data()->setInt64(
+                 kKeyTime, ((int64_t)dts * 1000000) / mTimescale);
+diff --git a/media/libstagefright/SampleTable.cpp b/media/libstagefright/SampleTable.cpp
+index be0fec033..c84319355 100644
+--- a/media/libstagefright/SampleTable.cpp
++++ b/media/libstagefright/SampleTable.cpp
+@@ -64,6 +64,10 @@ SampleTable::SampleTable(const sp<DataSource> &source)
+ #endif
+       mSampleToChunkEntries(NULL) {
+     mSampleIterator = new SampleIterator(this);
++#if defined(STAGEFRIGHT_MP4_CTTS) && !defined(OMAP_ENHANCEMENT)
++    mCompositionOffsets = NULL;
++    mNumCompositionOffsets = 0;
++#endif
+ }
+ 
+ SampleTable::~SampleTable() {
+@@ -79,6 +83,11 @@ SampleTable::~SampleTable() {
+     delete mSampleIterator;
+     mSampleIterator = NULL;
+ 
++#if defined(STAGEFRIGHT_MP4_CTTS) && !defined(OMAP_ENHANCEMENT)
++    delete[] mCompositionOffsets;
++    mCompositionOffsets = NULL;
++#endif
++
+ #ifdef OMAP_ENHANCEMENT
+     delete[] mTimeToSampleCtts;
+     mTimeToSampleCtts = NULL;
+@@ -287,6 +296,72 @@ status_t SampleTable::setTimeToSampleParamsCtts(
+ }
+ #endif
+ 
++#if defined(STAGEFRIGHT_MP4_CTTS) && !defined(OMAP_ENHANCEMENT)
++status_t SampleTable::setCompositionTimeToSampleParams(
++        off_t data_offset, size_t data_size) {
++    if (mCompositionOffsets != NULL || data_size < 8) {
++        return ERROR_MALFORMED;
++    }
++
++    uint8_t header[8];
++    if (mDataSource->readAt(
++                data_offset, header, sizeof(header)) < (ssize_t)sizeof(header)) {
++        return ERROR_IO;
++    }
++    // version 0 (unsigned offsets) or 1 (signed), no flags
++    if ((U32_AT(header) & 0xfeffffff) != 0) {
++        return ERROR_MALFORMED;
++    }
++
++    uint32_t numEntries = U32_AT(&header[4]);
++    if (numEntries == 0 || numEntries > (data_size - 8) / 8) {
++        return ERROR_MALFORMED;
++    }
++
++    uint32_t *entries = new uint32_t[numEntries * 2];
++    size_t size = sizeof(uint32_t) * numEntries * 2;
++    if (mDataSource->readAt(data_offset + 8, entries, size) < (ssize_t)size) {
++        delete[] entries;
++        return ERROR_IO;
++    }
++
++    uint64_t total = 0;
++    for (uint32_t i = 0; i < numEntries; ++i) {
++        total += ntohl(entries[2 * i]);
++    }
++    if (total == 0 || total > 0x1000000) {
++        delete[] entries;
++        return ERROR_MALFORMED;
++    }
++
++    mCompositionOffsets = new int32_t[total];
++    mNumCompositionOffsets = total;
++    uint32_t k = 0;
++    for (uint32_t i = 0; i < numEntries; ++i) {
++        uint32_t count = ntohl(entries[2 * i]);
++        int32_t offset = (int32_t)ntohl(entries[2 * i + 1]);
++        while (count-- > 0 && k < total) {
++            mCompositionOffsets[k++] = offset;
++        }
++    }
++    delete[] entries;
++
++    // relative to the first sample (stands in for the edit list)
++    int32_t base = mCompositionOffsets[0];
++    for (uint32_t i = 0; i < mNumCompositionOffsets; ++i) {
++        mCompositionOffsets[i] -= base;
++    }
++    return OK;
++}
++
++int32_t SampleTable::getCompositionTimeOffset(uint32_t sampleIndex) const {
++    if (mCompositionOffsets == NULL || sampleIndex >= mNumCompositionOffsets) {
++        return 0;
++    }
++    return mCompositionOffsets[sampleIndex];
++}
++#endif
++
+ status_t SampleTable::setTimeToSampleParams(
+         off_t data_offset, size_t data_size) {
+     if (mTimeToSample != NULL || data_size < 8) {
+diff --git a/media/libstagefright/include/SampleTable.h b/media/libstagefright/include/SampleTable.h
+index 8f56c8255..3863848cb 100644
+--- a/media/libstagefright/include/SampleTable.h
++++ b/media/libstagefright/include/SampleTable.h
+@@ -80,6 +80,14 @@ public:
+             uint32_t flags);
+ 
+     status_t findThumbnailSample(uint32_t *sample_index);
++
++#if defined(STAGEFRIGHT_MP4_CTTS) && !defined(OMAP_ENHANCEMENT)
++    // 'ctts': presentation (composition) offsets. GB ignores the edit list
++    // that normally cancels the first sample's offset, so offsets are
++    // returned relative to it, in media timescale units.
++    status_t setCompositionTimeToSampleParams(off_t data_offset, size_t data_size);
++    int32_t getCompositionTimeOffset(uint32_t sampleIndex) const;
++#endif
+ #ifdef OMAP_ENHANCEMENT
+ 	int32_t *mTimeToSampleCtts;
+ #endif
+@@ -131,6 +139,11 @@ private:
+     SampleTable(const SampleTable &);
+     SampleTable &operator=(const SampleTable &);
+ 
++#if defined(STAGEFRIGHT_MP4_CTTS) && !defined(OMAP_ENHANCEMENT)
++    int32_t *mCompositionOffsets;   // per sample
++    uint32_t mNumCompositionOffsets;
++#endif
++
+ #ifdef OMAP_ENHANCEMENT
+     uint32_t mTimeToSampleCountCtts;
+     int32_t *mCttsSampleBuffer;

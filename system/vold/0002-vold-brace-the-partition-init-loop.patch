@@ -1,0 +1,27 @@
+From 322d651f0ca713f788e0fdc2fe6dde96ff14e9f1 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 18:27:10 +0100
+Subject: [PATCH 2/3] vold: brace the partition init loop
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I3a7d7bbd79d0b6a96625dd35162799092762055c
+---
+ DirectVolume.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/DirectVolume.cpp b/DirectVolume.cpp
+index b699996..ccead9c 100644
+--- a/DirectVolume.cpp
++++ b/DirectVolume.cpp
+@@ -38,9 +38,10 @@ DirectVolume::DirectVolume(VolumeManager *vm, const char *label,
+     mPartIdx = partIdx;
+ 
+     mPaths = new PathCollection();
+-    for (int i = 0; i < MAX_PARTITIONS; i++)
++    for (int i = 0; i < MAX_PARTITIONS; i++) {
+         mPartMinors[i] = -1;
+         mPartMajors[i] = -1;
++    }
+     mPendingPartMap = 0;
+     mDiskMajor = -1;
+     mDiskMinor = -1;

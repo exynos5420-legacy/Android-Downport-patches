@@ -1,0 +1,57 @@
+From c9ea8c916d0d74b753e61bc6feffc462770c508e Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 19:04:46 +0100
+Subject: [PATCH 04/10] GPS JNI: BOARD_GPS_HEADER_PATH and KitKat
+ request_utc_time slot
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: Id0a6567c6213d1a5ed4384e481eef7a3baf49634
+---
+ services/jni/Android.mk                               |  4 ++++
+ ...om_android_server_location_GpsLocationProvider.cpp | 11 +++++++++++
+ 2 files changed, 15 insertions(+)
+
+diff --git a/services/jni/Android.mk b/services/jni/Android.mk
+index de8f15891..b53e54f02 100644
+--- a/services/jni/Android.mk
++++ b/services/jni/Android.mk
+@@ -41,5 +41,9 @@ endif
+ 
+ LOCAL_MODULE:= libandroid_servers
+ 
++ifneq ($(BOARD_GPS_HEADER_PATH),)
++LOCAL_C_INCLUDES := $(BOARD_GPS_HEADER_PATH) $(LOCAL_C_INCLUDES)
++endif
++
+ include $(BUILD_SHARED_LIBRARY)
+     
+diff --git a/services/jni/com_android_server_location_GpsLocationProvider.cpp b/services/jni/com_android_server_location_GpsLocationProvider.cpp
+index 15f4f643d..5dcbf3348 100755
+--- a/services/jni/com_android_server_location_GpsLocationProvider.cpp
++++ b/services/jni/com_android_server_location_GpsLocationProvider.cpp
+@@ -127,6 +127,14 @@ static pthread_t create_thread_callback(const char* name, void (*start)(void *),
+     return (pthread_t)AndroidRuntime::createJavaThread(name, start, arg);
+ }
+ 
++#ifdef GPS_CAPABILITY_ON_DEMAND_TIME
++/* KitKat-era gps.h (BOARD_GPS_HEADER_PATH): the HAL may ask for UTC time;
++ * GB has no on-demand NTP injection, so there is nothing to do */
++static void request_utc_time_callback()
++{
++}
++#endif
++
+ GpsCallbacks sGpsCallbacks = {
+     sizeof(GpsCallbacks),
+     location_callback,
+@@ -137,6 +145,9 @@ GpsCallbacks sGpsCallbacks = {
+     acquire_wakelock_callback,
+     release_wakelock_callback,
+     create_thread_callback,
++#ifdef GPS_CAPABILITY_ON_DEMAND_TIME
++    request_utc_time_callback,
++#endif
+ };
+ 
+ static void xtra_download_request_callback()

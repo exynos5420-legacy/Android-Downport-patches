@@ -1,0 +1,30 @@
+From 445ff4ac66757854a9a9c39a143dead41d4e1691 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Sat, 12 Dec 2026 03:40:36 +0100
+Subject: [PATCH] config: -DANW_FENCE_COMPAT with BOARD_USES_ANW_FENCE_COMPAT
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I7a99f7d2de51f98fa5c9548aa2da899c4b9531c7
+---
+ core/config.mk | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/core/config.mk b/core/config.mk
+index a57a14c..87d5da6 100644
+--- a/core/config.mk
++++ b/core/config.mk
+@@ -294,6 +294,13 @@ endif
+ # Set up final options.
+ # ###############################################################
+ 
++# KitKat ANativeWindow ABI (fence slots, query/perform codes) for KitKat
++# vendor EGL drivers; changes the struct layout, so it is global
++ifeq ($(BOARD_USES_ANW_FENCE_COMPAT),true)
++COMMON_GLOBAL_CFLAGS += -DANW_FENCE_COMPAT
++COMMON_GLOBAL_CPPFLAGS += -DANW_FENCE_COMPAT
++endif
++
+ HOST_GLOBAL_CFLAGS += $(COMMON_GLOBAL_CFLAGS)
+ HOST_RELEASE_CFLAGS += $(COMMON_RELEASE_CFLAGS)
+ 

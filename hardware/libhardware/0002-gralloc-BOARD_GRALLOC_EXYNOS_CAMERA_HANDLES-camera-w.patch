@@ -1,0 +1,109 @@
+From c14a9240e0dcc0b0a75f2134012d0a5c7ad0537f Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 19:13:48 +0100
+Subject: [PATCH 2/3] gralloc: BOARD_GRALLOC_EXYNOS_CAMERA_HANDLES (camera
+ wrapper buffers)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: If7e7abcfeb6cbe9950a51381b30a3a1663327a27
+---
+ modules/gralloc/Android.mk |  3 +++
+ modules/gralloc/mapper.cpp | 46 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 49 insertions(+)
+
+diff --git a/modules/gralloc/Android.mk b/modules/gralloc/Android.mk
+index cbfd82b..dfaa06d 100644
+--- a/modules/gralloc/Android.mk
++++ b/modules/gralloc/Android.mk
+@@ -29,6 +29,9 @@ LOCAL_SRC_FILES := 	\
+ 	
+ LOCAL_MODULE := gralloc.default
+ LOCAL_CFLAGS:= -DLOG_TAG=\"gralloc\"
++ifeq ($(BOARD_GRALLOC_EXYNOS_CAMERA_HANDLES),true)
++LOCAL_CFLAGS += -DGRALLOC_EXYNOS_CAMERA_HANDLES
++endif
+ ifeq ($(BOARD_NO_PAGE_FLIPPING),true)
+ LOCAL_CFLAGS += -DNO_PAGE_FLIPPING
+ endif
+diff --git a/modules/gralloc/mapper.cpp b/modules/gralloc/mapper.cpp
+index 33d0958..bce2dea 100644
+--- a/modules/gralloc/mapper.cpp
++++ b/modules/gralloc/mapper.cpp
+@@ -86,9 +86,37 @@ static pthread_mutex_t sMapLock = PTHREAD_MUTEX_INITIALIZER;
+ 
+ /*****************************************************************************/
+ 
++#ifdef GRALLOC_EXYNOS_CAMERA_HANDLES
++/*
++ * Exynos-layout gralloc handles (3 fds, 15 ints: fd/fd1/fd2 ION buffers per
++ * plane), as the KitKat Exynos camera HAL expects for its preview buffers.
++ * The chagalllte camera wrapper allocates and maps them in its own process
++ * and stores the plane addresses in the handle; lock() hands those out.
++ */
++struct exynos_handle_t {
++    native_handle_t nh;
++    int fd, fd1, fd2;
++    int magic, flags, size, offset;
++    int format, width, height, stride, vstride;
++    void *base, *base1, *base2;
++    void *ion, *ion1, *ion2;
++};
++
++static bool is_exynos_handle(buffer_handle_t h)
++{
++    const exynos_handle_t *e = (const exynos_handle_t *) h;
++    return h && h->version == (int) sizeof(native_handle_t) &&
++           h->numFds == 3 && h->numInts == 15 && e->magic == 0x3141592;
++}
++#endif
++
+ int gralloc_register_buffer(gralloc_module_t const* module,
+         buffer_handle_t handle)
+ {
++#ifdef GRALLOC_EXYNOS_CAMERA_HANDLES
++    if (is_exynos_handle(handle))
++        return 0;
++#endif
+     if (private_handle_t::validate(handle) < 0)
+         return -EINVAL;
+ 
+@@ -105,6 +133,10 @@ int gralloc_register_buffer(gralloc_module_t const* module,
+ int gralloc_unregister_buffer(gralloc_module_t const* module,
+         buffer_handle_t handle)
+ {
++#ifdef GRALLOC_EXYNOS_CAMERA_HANDLES
++    if (is_exynos_handle(handle))
++        return 0;
++#endif
+     if (private_handle_t::validate(handle) < 0)
+         return -EINVAL;
+ 
+@@ -141,6 +173,16 @@ int gralloc_lock(gralloc_module_t const* module,
+         int l, int t, int w, int h,
+         void** vaddr)
+ {
++#ifdef GRALLOC_EXYNOS_CAMERA_HANDLES
++    if (is_exynos_handle(handle)) {
++        const exynos_handle_t *e = (const exynos_handle_t *) handle;
++        /* the Exynos camera HAL passes a 3-entry plane address array */
++        vaddr[0] = e->base;
++        vaddr[1] = e->base1;
++        vaddr[2] = e->base2;
++        return 0;
++    }
++#endif
+     // this is called when a buffer is being locked for software
+     // access. in thin implementation we have nothing to do since
+     // not synchronization with the h/w is needed.
+@@ -160,6 +202,10 @@ int gralloc_lock(gralloc_module_t const* module,
+ int gralloc_unlock(gralloc_module_t const* module, 
+         buffer_handle_t handle)
+ {
++#ifdef GRALLOC_EXYNOS_CAMERA_HANDLES
++    if (is_exynos_handle(handle))
++        return 0;
++#endif
+     // we're done with a software buffer. nothing to do in this
+     // implementation. typically this is used to flush the data cache.
+ 

@@ -1,0 +1,72 @@
+From c788e99a20fc427b2ed46cf8674767322e551dd1 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 18:58:59 +0100
+Subject: [PATCH 3/4] linker: PIE executables; libm: __isnanf/__isnan (KitKat
+ gpsd)
+
+Same as the chagalllte CM9 port: the main image's load bias comes from
+PT_PHDR (0 for ET_EXEC), so a PIE executable is relocated where the
+kernel mapped it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I5b88f62babf14ad2df646d5c77210f5cc77c4b38
+---
+ libm/src/s_isnan.c |  4 ++++
+ linker/linker.c    | 20 ++++++++++++++++----
+ 2 files changed, 20 insertions(+), 4 deletions(-)
+
+diff --git a/libm/src/s_isnan.c b/libm/src/s_isnan.c
+index f76352d..02f7384 100644
+--- a/libm/src/s_isnan.c
++++ b/libm/src/s_isnan.c
+@@ -51,6 +51,10 @@ isnanf(float f)
+ 	return (u.bits.exp == 255 && u.bits.man != 0);
+ }
+ 
++/* glibc-style names the KitKat blobs link against (gpsd) */
++int __isnanf(float) __attribute__((alias("isnanf")));
++int __isnan(double) __attribute__((alias("isnan")));
++
+ int
+ __isnanl(long double e)
+ {
+diff --git a/linker/linker.c b/linker/linker.c
+index 6a80ce7..9ddd374 100644
+--- a/linker/linker.c
++++ b/linker/linker.c
+@@ -1793,10 +1793,10 @@ static int link_image(soinfo *si, unsigned wr_offset)
+                 if (!(phdr->p_flags & PF_W)) {
+                     unsigned _end;
+ 
+-                    if (phdr->p_vaddr < si->wrprotect_start)
+-                        si->wrprotect_start = phdr->p_vaddr;
+-                    _end = (((phdr->p_vaddr + phdr->p_memsz + PAGE_SIZE - 1) &
+-                             (~PAGE_MASK)));
++                    if (si->base + phdr->p_vaddr < si->wrprotect_start)
++                        si->wrprotect_start = si->base + phdr->p_vaddr;
++                    _end = (((si->base + phdr->p_vaddr + phdr->p_memsz +
++                              PAGE_SIZE - 1) & (~PAGE_MASK)));
+                     if (_end > si->wrprotect_end)
+                         si->wrprotect_end = _end;
+                 }
+@@ -2206,7 +2206,19 @@ unsigned __linker_init(unsigned **elfdata)
+ 
+     ba_init(&ba_nonprelink);
+ 
++    /* PIE executables (JB backport, KitKat blobs such as gpsd): the main
++     * image's load bias is where the kernel put its program headers minus
++     * their link address; 0 for a non-PIE (ET_EXEC) image. */
+     si->base = 0;
++    {
++        int i;
++        for (i = 0; i < si->phnum; i++) {
++            if (si->phdr[i].p_type == PT_PHDR) {
++                si->base = (unsigned) si->phdr - si->phdr[i].p_vaddr;
++                break;
++            }
++        }
++    }
+     si->dynamic = (unsigned *)-1;
+     si->wrprotect_start = 0xffffffff;
+     si->wrprotect_end = 0;

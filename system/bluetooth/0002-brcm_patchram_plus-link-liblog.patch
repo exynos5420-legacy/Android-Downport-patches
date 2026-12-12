@@ -1,0 +1,24 @@
+From 17fe5795587887afa4cd1384304382291c3253a5 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 17:57:25 +0100
+Subject: [PATCH 2/2] brcm_patchram_plus: link liblog
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ie55330457e6ceb91ec445dee60c1ca2a44785cf2
+---
+ brcm_patchram_plus/Android.mk | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/brcm_patchram_plus/Android.mk b/brcm_patchram_plus/Android.mk
+index 471ff2f..7b6f143 100644
+--- a/brcm_patchram_plus/Android.mk
++++ b/brcm_patchram_plus/Android.mk
+@@ -18,7 +18,7 @@ LOCAL_SRC_FILES := brcm_patchram_plus.c
+ 
+ LOCAL_MODULE := brcm_patchram_plus
+ 
+-LOCAL_SHARED_LIBRARIES := libcutils
++LOCAL_SHARED_LIBRARIES := libcutils liblog
+ 
+ include $(BUILD_EXECUTABLE)
+ 

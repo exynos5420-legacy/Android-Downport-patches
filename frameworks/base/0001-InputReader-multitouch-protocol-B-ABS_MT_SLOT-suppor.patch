@@ -1,0 +1,104 @@
+From 4f78dc4b751f059044a8951998bea8789953880c Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 16:57:36 +0100
+Subject: [PATCH 01/10] InputReader: multitouch protocol B (ABS_MT_SLOT)
+ support
+
+3.x touchscreen drivers report slots + tracking ids and no
+SYN_MT_REPORT, so GB saw no pointers. Keep per-slot state and turn the
+active slots (tracking id >= 0) into the protocol A accumulator at
+SYN_REPORT.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Iae0ee300cbc0c23bc0237e399278b1c1e2088270
+---
+ include/ui/InputReader.h |  6 ++++++
+ libs/ui/InputReader.cpp  | 39 +++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 45 insertions(+)
+
+diff --git a/include/ui/InputReader.h b/include/ui/InputReader.h
+index 3f0d10264..26ec9564e 100644
+--- a/include/ui/InputReader.h
++++ b/include/ui/InputReader.h
+@@ -1000,6 +1000,12 @@ private:
+         }
+     } mAccumulator;
+ 
++    // Multitouch protocol B (ABS_MT_SLOT): per-slot state, turned into the
++    // protocol A accumulator at SYN_REPORT
++    bool mUsingSlots;
++    int32_t mCurrentSlot;
++    Accumulator::Pointer mSlots[MAX_POINTERS];
++
+     void initialize();
+ 
+     void sync(nsecs_t when);
+diff --git a/libs/ui/InputReader.cpp b/libs/ui/InputReader.cpp
+index 7626b155d..441772ff5 100644
+--- a/libs/ui/InputReader.cpp
++++ b/libs/ui/InputReader.cpp
+@@ -3728,6 +3728,11 @@ MultiTouchInputMapper::~MultiTouchInputMapper() {
+ 
+ void MultiTouchInputMapper::initialize() {
+     mAccumulator.clear();
++    mUsingSlots = false;
++    mCurrentSlot = 0;
++    for (uint32_t i = 0; i < MAX_POINTERS; i++) {
++        mSlots[i].clear();
++    }
+ }
+ 
+ void MultiTouchInputMapper::reset() {
+@@ -3736,11 +3741,32 @@ void MultiTouchInputMapper::reset() {
+     initialize();
+ }
+ 
++#ifndef ABS_MT_SLOT
++#define ABS_MT_SLOT 0x2f
++#endif
++
+ void MultiTouchInputMapper::process(const RawEvent* rawEvent) {
+     switch (rawEvent->type) {
+     case EV_ABS: {
++        if (rawEvent->scanCode == ABS_MT_SLOT) {
++            if (!mUsingSlots) {
++                mUsingSlots = true;
++                for (uint32_t i = 0; i < MAX_POINTERS; i++) {
++                    mSlots[i].clear();
++                }
++            }
++            mCurrentSlot = rawEvent->value;
++            break;
++        }
++
+         uint32_t pointerIndex = mAccumulator.pointerCount;
+         Accumulator::Pointer* pointer = & mAccumulator.pointers[pointerIndex];
++        if (mUsingSlots) {
++            if (mCurrentSlot < 0 || mCurrentSlot >= int32_t(MAX_POINTERS)) {
++                break;
++            }
++            pointer = & mSlots[mCurrentSlot];
++        }
+ 
+         switch (rawEvent->scanCode) {
+         case ABS_MT_POSITION_X:
+@@ -3804,6 +3830,19 @@ void MultiTouchInputMapper::process(const RawEvent* rawEvent) {
+         }
+ 
+         case SYN_REPORT:
++            if (mUsingSlots) {
++                // Active slots (tracking id >= 0) become this frame's pointers
++                uint32_t count = 0;
++                for (uint32_t i = 0; i < MAX_POINTERS; i++) {
++                    const Accumulator::Pointer& slot = mSlots[i];
++                    if ((slot.fields & Accumulator::FIELD_ABS_MT_TRACKING_ID)
++                            && slot.absMTTrackingId >= 0) {
++                        mAccumulator.pointers[count++] = slot;
++                    }
++                }
++                mAccumulator.pointerCount = count;
++                mAccumulator.pointers[count].clear();
++            }
+             sync(rawEvent->when);
+             break;
+         }

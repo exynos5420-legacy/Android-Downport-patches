@@ -1,0 +1,70 @@
+From ac54cacd721c8adaceb4937d60f67a3d502fbf5a Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 17:04:38 +0100
+Subject: [PATCH 02/10] InputReader: pick MT slot mode from the device's
+ ABS_MT_SLOT axis
+
+Protocol B drivers send ABS_MT_SLOT only when the slot changes, so one
+finger in slot 0 never triggered slot mode.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ie84164605d4868cda708b611f103357cc361069a
+---
+ include/ui/InputReader.h |  1 +
+ libs/ui/InputReader.cpp  | 17 +++++++++++++++--
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/include/ui/InputReader.h b/include/ui/InputReader.h
+index 26ec9564e..436be5c9c 100644
+--- a/include/ui/InputReader.h
++++ b/include/ui/InputReader.h
+@@ -1002,6 +1002,7 @@ private:
+ 
+     // Multitouch protocol B (ABS_MT_SLOT): per-slot state, turned into the
+     // protocol A accumulator at SYN_REPORT
++    bool mHasSlotAxis;  // device advertises ABS_MT_SLOT
+     bool mUsingSlots;
+     int32_t mCurrentSlot;
+     Accumulator::Pointer mSlots[MAX_POINTERS];
+diff --git a/libs/ui/InputReader.cpp b/libs/ui/InputReader.cpp
+index 441772ff5..75ef93cca 100644
+--- a/libs/ui/InputReader.cpp
++++ b/libs/ui/InputReader.cpp
+@@ -3719,7 +3719,7 @@ void SingleTouchInputMapper::configureRawAxes() {
+ // --- MultiTouchInputMapper ---
+ 
+ MultiTouchInputMapper::MultiTouchInputMapper(InputDevice* device, int32_t associatedDisplayId) :
+-        TouchInputMapper(device, associatedDisplayId) {
++        TouchInputMapper(device, associatedDisplayId), mHasSlotAxis(false) {
+     initialize();
+ }
+ 
+@@ -3728,7 +3728,9 @@ MultiTouchInputMapper::~MultiTouchInputMapper() {
+ 
+ void MultiTouchInputMapper::initialize() {
+     mAccumulator.clear();
+-    mUsingSlots = false;
++    // Protocol B drivers only send ABS_MT_SLOT when the slot changes, so a
++    // single finger (slot 0) never sends one: go by the device's axes
++    mUsingSlots = mHasSlotAxis;
+     mCurrentSlot = 0;
+     for (uint32_t i = 0; i < MAX_POINTERS; i++) {
+         mSlots[i].clear();
+@@ -3970,6 +3972,17 @@ void MultiTouchInputMapper::configureRawAxes() {
+     getEventHub()->getAbsoluteAxisInfo(getDeviceId(), ABS_MT_WIDTH_MINOR, & mRawAxes.toolMinor);
+     getEventHub()->getAbsoluteAxisInfo(getDeviceId(), ABS_MT_ORIENTATION, & mRawAxes.orientation);
+     getEventHub()->getAbsoluteAxisInfo(getDeviceId(), ABS_MT_PRESSURE, & mRawAxes.pressure);
++
++    RawAbsoluteAxisInfo slotInfo;
++    getEventHub()->getAbsoluteAxisInfo(getDeviceId(), ABS_MT_SLOT, & slotInfo);
++    mHasSlotAxis = slotInfo.valid;
++    if (mHasSlotAxis && !mUsingSlots) {
++        mUsingSlots = true;
++        mCurrentSlot = 0;
++        for (uint32_t i = 0; i < MAX_POINTERS; i++) {
++            mSlots[i].clear();
++        }
++    }
+ }
+ 
+ 

@@ -1,0 +1,81 @@
+From 517acb480d1331d17253e432f508ce12ebc74742 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 17:11:36 +0100
+Subject: [PATCH] wext: BOARD_WEXT_ANDROID_PRIV_CMD sends DRIVER commands via
+ SIOCDEVPRIVATE+1
+
+cfg80211-based bcmdhd ignores SIOCSIWPRIV; it takes Android private
+commands as {buf, used_len, total_len} on SIOCDEVPRIVATE+1.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I2db7d908c814504ce43195ffbc1a468083620f78
+---
+ wpa_supplicant/Android.mk                |  4 ++++
+ wpa_supplicant/src/drivers/driver_wext.c | 26 +++++++++++++++++++++++-
+ 2 files changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/wpa_supplicant/Android.mk b/wpa_supplicant/Android.mk
+index b767907..cf6c15b 100644
+--- a/wpa_supplicant/Android.mk
++++ b/wpa_supplicant/Android.mk
+@@ -32,6 +32,10 @@ ifeq ($(TARGET_ARCH),arm)
+ L_CFLAGS += -mabi=aapcs-linux
+ endif
+ 
++ifeq ($(BOARD_WEXT_ANDROID_PRIV_CMD),true)
++L_CFLAGS += -DWEXT_ANDROID_PRIV_CMD
++endif
++
+ ifeq ($(BOARD_WEXT_NO_COMBO_SCAN),true)
+ L_CFLAGS += -DWEXT_NO_COMBO_SCAN
+ endif
+diff --git a/wpa_supplicant/src/drivers/driver_wext.c b/wpa_supplicant/src/drivers/driver_wext.c
+index d2ef4e7..55da6e9 100644
+--- a/wpa_supplicant/src/drivers/driver_wext.c
++++ b/wpa_supplicant/src/drivers/driver_wext.c
+@@ -29,6 +29,9 @@
+ #include "eloop.h"
+ #include "priv_netlink.h"
+ #include "driver_wext.h"
++#ifdef WEXT_ANDROID_PRIV_CMD
++#include <linux/sockios.h>
++#endif
+ #include "ieee802_11_defs.h"
+ #include "wpa_common.h"
+ #include "wpa_ctrl.h"
+@@ -2550,13 +2553,34 @@ static int wpa_driver_priv_driver_cmd( void *priv, char *cmd, char *buf, size_t
+ 		return ret;
+ 	}
+ 
++	os_memcpy(buf, cmd, strlen(cmd) + 1);
++#ifdef WEXT_ANDROID_PRIV_CMD
++	{
++		/* cfg80211 drivers (bcmdhd) take Android "DRIVER" commands via
++		 * SIOCDEVPRIVATE+1, not the wireless-extensions SIOCSIWPRIV */
++		struct {
++			char *buf;
++			int used_len;
++			int total_len;
++		} priv_cmd;
++		struct ifreq ifr;
++
++		os_memset(&ifr, 0, sizeof(ifr));
++		os_strncpy(ifr.ifr_name, drv->ifname, IFNAMSIZ);
++		priv_cmd.buf = buf;
++		priv_cmd.used_len = buf_len;
++		priv_cmd.total_len = buf_len;
++		ifr.ifr_data = (void *) &priv_cmd;
++		ret = ioctl(drv->ioctl_sock, SIOCDEVPRIVATE + 1, &ifr);
++	}
++#else
+ 	os_memset(&iwr, 0, sizeof(iwr));
+ 	os_strncpy(iwr.ifr_name, drv->ifname, IFNAMSIZ);
+-	os_memcpy(buf, cmd, strlen(cmd) + 1);
+ 	iwr.u.data.pointer = buf;
+ 	iwr.u.data.length = buf_len;
+ 
+ 	ret = ioctl(drv->ioctl_sock, SIOCSIWPRIV, &iwr);
++#endif
+ 
+ 	if (ret < 0) {
+ 		wpa_printf(MSG_ERROR, "%s failed (%d): %s", __func__, ret, cmd);

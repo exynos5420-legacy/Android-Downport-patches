@@ -1,0 +1,67 @@
+From 61fa948e4d5fe9348ca715f476681784e68ed6cc Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 16:26:26 +0100
+Subject: [PATCH] cyanogen: chagalllte product; RomManager.apk only if present
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Iea2c293afeed6d854de68c5e374d5ea74befb489
+---
+ products/AndroidProducts.mk     |  1 +
+ products/common.mk              |  5 ++++-
+ products/cyanogen_chagalllte.mk | 18 ++++++++++++++++++
+ 3 files changed, 23 insertions(+), 1 deletion(-)
+ create mode 100644 products/cyanogen_chagalllte.mk
+
+diff --git a/products/AndroidProducts.mk b/products/AndroidProducts.mk
+index d8725a9..7c59d9c 100644
+--- a/products/AndroidProducts.mk
++++ b/products/AndroidProducts.mk
+@@ -6,6 +6,7 @@ PRODUCT_MAKEFILES := \
+     $(LOCAL_DIR)/cyanogen_bravoc.mk \
+     $(LOCAL_DIR)/cyanogen_buzz.mk \
+     $(LOCAL_DIR)/cyanogen_captivatemtd.mk \
++    $(LOCAL_DIR)/cyanogen_chagalllte.mk \
+     $(LOCAL_DIR)/cyanogen_click.mk \
+     $(LOCAL_DIR)/cyanogen_coconut.mk \
+     $(LOCAL_DIR)/cyanogen_cooper.mk \
+diff --git a/products/common.mk b/products/common.mk
+index 17e0b2c..79edc80 100644
+--- a/products/common.mk
++++ b/products/common.mk
+@@ -86,8 +86,11 @@ PRODUCT_COPY_FILES += \
+ PRODUCT_COPY_FILES += \
+ #    vendor/cyanogen/prebuilt/common/etc/init.d/10apps2sd:system/etc/init.d/10apps2sd
+ 
++# RomManager.apk is not in git and its download URL is gone
++ifneq ($(wildcard vendor/cyanogen/proprietary/RomManager.apk),)
+ PRODUCT_COPY_FILES +=  \
+-    vendor/cyanogen/proprietary/RomManager.apk:system/app/RomManager.apk \
++    vendor/cyanogen/proprietary/RomManager.apk:system/app/RomManager.apk
++endif
+ 
+ # Enable SIP+VoIP on all targets
+ PRODUCT_COPY_FILES += \
+diff --git a/products/cyanogen_chagalllte.mk b/products/cyanogen_chagalllte.mk
+new file mode 100644
+index 0000000..03c355e
+--- /dev/null
++++ b/products/cyanogen_chagalllte.mk
+@@ -0,0 +1,18 @@
++# Inherit device configuration for chagalllte (Galaxy Tab S 10.5 LTE)
++$(call inherit-product, device/samsung/chagalllte/full_chagalllte.mk)
++
++# Inherit some common cyanogenmod stuff.
++$(call inherit-product, vendor/cyanogen/products/common_full.mk)
++
++PRODUCT_NAME := cyanogen_chagalllte
++PRODUCT_BRAND := samsung
++PRODUCT_DEVICE := chagalllte
++PRODUCT_MODEL := SM-T805
++PRODUCT_MANUFACTURER := samsung
++
++PRODUCT_RELEASE_NAME := GalaxyTabS105LTE
++PRODUCT_VERSION_DEVICE_SPECIFIC :=
++-include vendor/cyanogen/products/common_versions.mk
++
++PRODUCT_COPY_FILES += \
++    vendor/cyanogen/prebuilt/hdpi/media/bootanimation.zip:system/media/bootanimation.zip

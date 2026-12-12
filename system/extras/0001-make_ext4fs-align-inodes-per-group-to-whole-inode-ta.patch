@@ -1,0 +1,35 @@
+From 345d4220a6435da250f7d2ccb807e33f902d690e Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 17:12:55 +0100
+Subject: [PATCH] make_ext4fs: align inodes per group to whole inode table
+ blocks
+
+A count that isn't a multiple of inodes-per-block made 3.x kernels'
+ext4lazyinit flag group 0 as corrupt and remount /system read-only in
+the middle of an OTA install.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I589319a91a3facf7cd3fcf11ae420ce50498709f
+---
+ ext4_utils/make_ext4fs.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/ext4_utils/make_ext4fs.c b/ext4_utils/make_ext4fs.c
+index 884e7b0..5c59ea9 100644
+--- a/ext4_utils/make_ext4fs.c
++++ b/ext4_utils/make_ext4fs.c
+@@ -217,7 +217,13 @@ static u32 compute_inodes_per_group()
+ {
+ 	u32 blocks = DIV_ROUND_UP(info.len, info.block_size);
+ 	u32 block_groups = DIV_ROUND_UP(blocks, info.blocks_per_group);
+-	return DIV_ROUND_UP(info.inodes, block_groups);
++	u32 inodes = DIV_ROUND_UP(info.inodes, block_groups);
++	/* Whole inode table blocks per group: kernels with lazy itable init
++	 * (2.6.37+) reject a group whose used itable blocks, rounded up,
++	 * exceed s_itb_per_group (rounded down) and remount read-only */
++	inodes = ALIGN(inodes, info.block_size / info.inode_size);
++	info.inodes = inodes * block_groups;
++	return inodes;
+ }
+ 
+ void reset_ext4fs_info() {

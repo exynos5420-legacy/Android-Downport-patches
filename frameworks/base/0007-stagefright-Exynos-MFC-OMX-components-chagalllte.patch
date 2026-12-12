@@ -1,0 +1,138 @@
+From 1ebf0169d63d027826cecffa1fefd04d82c079a3 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Sat, 12 Dec 2026 02:49:24 +0100
+Subject: [PATCH 07/10] stagefright: Exynos MFC OMX components (chagalllte)
+
+- OMX_IVCommon: OMX_COLOR_FormatAndroidOpaque, OMX_SEC_COLOR_FormatNV12Tiled
+- list OMX.Exynos.{AVC,MPEG4,H263}.{Decoder,Encoder}
+- they queue their own ION buffers to the MFC: allocate buffers on both ports
+- send all AVC codec specific data (SPS+PPS) in one buffer; the MFC parses
+  the sequence header in one go
+- pick linear YUV420 planar output for the software renderer
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: Ic3b2c9f8fc39760ce2af9225d0d5e7733cfd3689
+---
+ .../media/stagefright/openmax/OMX_IVCommon.h  |  3 ++
+ media/libstagefright/OMXCodec.cpp             | 38 +++++++++++++++++++
+ 2 files changed, 41 insertions(+)
+
+diff --git a/include/media/stagefright/openmax/OMX_IVCommon.h b/include/media/stagefright/openmax/OMX_IVCommon.h
+index 4a8be7b79..b67fb7b54 100644
+--- a/include/media/stagefright/openmax/OMX_IVCommon.h
++++ b/include/media/stagefright/openmax/OMX_IVCommon.h
+@@ -149,6 +149,9 @@ typedef enum OMX_COLOR_FORMATTYPE {
+     OMX_COLOR_Format24BitABGR6666,
+     OMX_COLOR_FormatKhronosExtensions = 0x6F000000, /**< Reserved region for introducing Khronos Standard Extensions */ 
+     OMX_COLOR_FormatVendorStartUnused = 0x7F000000, /**< Reserved region for introducing Vendor Extensions */
++    /* Android/vendor formats (ICS values), for the Exynos OMX components */
++    OMX_COLOR_FormatAndroidOpaque = 0x7F000789,
++    OMX_SEC_COLOR_FormatNV12Tiled = 0x7FC00002,
+     OMX_COLOR_FormatMax = 0x7FFFFFFF
+ } OMX_COLOR_FORMATTYPE;
+ 
+diff --git a/media/libstagefright/OMXCodec.cpp b/media/libstagefright/OMXCodec.cpp
+index 592ca05c7..4f228f548 100644
+--- a/media/libstagefright/OMXCodec.cpp
++++ b/media/libstagefright/OMXCodec.cpp
+@@ -339,12 +339,14 @@ static const CodecInfo kDecoderInfo[] = {
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.qcom.7x30.video.decoder.mpeg4" },
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.qcom.video.decoder.mpeg4" },
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.TI.Video.Decoder" },
++    { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.Exynos.MPEG4.Decoder" },
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.SEC.MPEG4.Decoder" },
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "M4vH263Decoder" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "OMX.Nvidia.h263.decode" },
+ //    { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.PV.mpeg4dec" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "OMX.qcom.7x30.video.decoder.h263" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "OMX.qcom.video.decoder.h263" },
++    { MEDIA_MIMETYPE_VIDEO_H263, "OMX.Exynos.H263.Decoder" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "OMX.SEC.H263.Decoder" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "M4vH263Decoder" },
+ //    { MEDIA_MIMETYPE_VIDEO_H263, "OMX.PV.h263dec" },
+@@ -352,6 +354,7 @@ static const CodecInfo kDecoderInfo[] = {
+     { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.qcom.7x30.video.decoder.avc" },
+     { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.qcom.video.decoder.avc" },
+     { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.TI.Video.Decoder" },
++    { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.Exynos.AVC.Decoder" },
+     { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.SEC.AVC.Decoder" },
+     { MEDIA_MIMETYPE_VIDEO_AVC, "AVCDecoder" },
+ //    { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.PV.avcdec" },
+@@ -372,6 +375,7 @@ static const CodecInfo kEncoderInfo[] = {
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.qcom.7x30.video.encoder.mpeg4" },
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.qcom.video.encoder.mpeg4" },
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.TI.Video.encoder" },
++    { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.Exynos.MPEG4.Encoder" },
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.SEC.MPEG4.Encoder" },
+     { MEDIA_MIMETYPE_VIDEO_MPEG4, "M4vH263Encoder" },
+ //    { MEDIA_MIMETYPE_VIDEO_MPEG4, "OMX.PV.mpeg4enc" },
+@@ -379,6 +383,7 @@ static const CodecInfo kEncoderInfo[] = {
+     { MEDIA_MIMETYPE_VIDEO_H263, "OMX.qcom.7x30.video.encoder.h263" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "OMX.qcom.video.encoder.h263" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "OMX.TI.Video.encoder" },
++    { MEDIA_MIMETYPE_VIDEO_H263, "OMX.Exynos.H263.Encoder" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "OMX.SEC.H263.Encoder" },
+     { MEDIA_MIMETYPE_VIDEO_H263, "M4vH263Encoder" },
+ //    { MEDIA_MIMETYPE_VIDEO_H263, "OMX.PV.h263enc" },
+@@ -386,6 +391,7 @@ static const CodecInfo kEncoderInfo[] = {
+     { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.qcom.7x30.video.encoder.avc" },
+     { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.qcom.video.encoder.avc" },
+     { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.TI.Video.encoder" },
++    { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.Exynos.AVC.Encoder" },
+     { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.SEC.AVC.Encoder" },
+     { MEDIA_MIMETYPE_VIDEO_AVC, "AVCEncoder" },
+ //    { MEDIA_MIMETYPE_VIDEO_AVC, "OMX.PV.avcenc" },
+@@ -696,6 +702,13 @@ uint32_t OMXCodec::getComponentQuirks(const char *componentName, bool isEncoder)
+         quirks |= kInputBufferSizesAreBogus;
+     }
+ #endif
++    if (!strncmp(componentName, "OMX.Exynos.", 11)) {
++        // the MFC queues buffers to V4L2 as dmabuf: they must be the
++        // component's own ION buffers, not client (ashmem) memory
++        quirks |= kRequiresAllocateBufferOnInputPorts;
++        quirks |= kRequiresAllocateBufferOnOutputPorts;
++    }
++
+     if (!strncmp(componentName, "OMX.SEC.", 8) && !isEncoder) {
+         // These output buffers contain no video data, just some
+         // opaque information that allows the overlay to display their
+@@ -2531,6 +2544,13 @@ status_t OMXCodec::setVideoOutputFormat(
+         CHECK_EQ(err, OK);
+         CHECK_EQ(format.eCompressionFormat, OMX_VIDEO_CodingUnused);
+ 
++        // Exynos MFC decoders default to tiled NV12; without native windows
++        // they convert to linear YUV420 planar, which the software renderer
++        // (ColorConverter) takes
++        if (!strncmp(mComponentName, "OMX.Exynos.", 11)) {
++            format.eColorFormat = OMX_COLOR_FormatYUV420Planar;
++        }
++
+         static const int OMX_QCOM_COLOR_FormatYVU420SemiPlanar = 0x7FA30C00;
+         static const int QOMX_COLOR_FormatYVU420PackedSemiPlanar32m4ka = 0x7FA30C01;
+         static const int QOMX_COLOR_FormatYUV420PackedSemiPlanar64x32Tile2m8ka = 0x7FA30C03;
+@@ -3996,6 +4016,24 @@ void OMXCodec::drainInputBuffer(BufferInfo *info) {
+         size_t size = specific->mSize;
+ 
+         if (!strcasecmp(MEDIA_MIMETYPE_VIDEO_AVC, mMIME)
++                && !(mQuirks & kWantsNALFragments)
++                && !strncmp(mComponentName, "OMX.Exynos.", 11)) {
++            // the MFC parses the sequence header in one go: hand it SPS and
++            // PPS (all codec specific data) in a single buffer
++            static const uint8_t kNALStartCode[4] =
++                    { 0x00, 0x00, 0x00, 0x01 };
++            size = 0;
++            while (mCodecSpecificDataIndex < mCodecSpecificData.size()) {
++                specific = mCodecSpecificData[mCodecSpecificDataIndex];
++                CHECK(info->mSize >= size + specific->mSize + 4);
++                memcpy((uint8_t *)info->mData + size, kNALStartCode, 4);
++                memcpy((uint8_t *)info->mData + size + 4,
++                       specific->mData, specific->mSize);
++                size += specific->mSize + 4;
++                ++mCodecSpecificDataIndex;
++            }
++            --mCodecSpecificDataIndex;  // incremented once more below
++        } else if (!strcasecmp(MEDIA_MIMETYPE_VIDEO_AVC, mMIME)
+                 && !(mQuirks & kWantsNALFragments)) {
+             static const uint8_t kNALStartCode[4] =
+                     { 0x00, 0x00, 0x00, 0x01 };

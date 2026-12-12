@@ -1,0 +1,54 @@
+From 3b9fd1eb4765bf45bf733ea00842d6d9d18870bc Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Sat, 12 Dec 2026 03:40:36 +0100
+Subject: [PATCH 4/4] libc: out-of-line abs/labs/llabs and __aeabi_lasr (KitKat
+ Mali blob)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: Ic615a2bcf08c5a1ead0153b392363427279eddad
+---
+ libc/Android.mk                      | 1 +
+ libc/arch-arm/bionic/libgcc_compat.c | 1 +
+ libc/bionic/abs.c                    | 8 ++++++++
+ 3 files changed, 10 insertions(+)
+ create mode 100644 libc/bionic/abs.c
+
+diff --git a/libc/Android.mk b/libc/Android.mk
+index 499cce0..16d98a4 100644
+--- a/libc/Android.mk
++++ b/libc/Android.mk
+@@ -250,6 +250,7 @@ libc_common_src_files := \
+ 	bionic/cpuacct.c \
+ 	bionic/arc4random.c \
+ 	bionic/__fortify_chk.c \
++	bionic/abs.c \
+ 	bionic/basename.c \
+ 	bionic/basename_r.c \
+ 	bionic/clearenv.c \
+diff --git a/libc/arch-arm/bionic/libgcc_compat.c b/libc/arch-arm/bionic/libgcc_compat.c
+index 886d025..2d683da 100644
+--- a/libc/arch-arm/bionic/libgcc_compat.c
++++ b/libc/arch-arm/bionic/libgcc_compat.c
+@@ -107,6 +107,7 @@
+     XX(__aeabi_l2d)          \
+     XX(__aeabi_l2f)          \
+     XX(__aeabi_lmul)         \
++    XX(__aeabi_lasr)         \
+     XX(__aeabi_ui2d)         \
+     XX(__aeabi_ui2f)         \
+     XX(__aeabi_ul2d)         \
+diff --git a/libc/bionic/abs.c b/libc/bionic/abs.c
+new file mode 100644
+index 0000000..26fe7d0
+--- /dev/null
++++ b/libc/bionic/abs.c
+@@ -0,0 +1,8 @@
++/*
++ * Out-of-line abs/labs/llabs. GB's <stdlib.h> only has inline versions;
++ * KitKat blobs (libGLES_mali) import abs from libc. Deliberately does not
++ * include <stdlib.h>, whose static inline definitions would clash.
++ */
++int abs(int n) { return (n < 0) ? -n : n; }
++long labs(long n) { return (n < 0) ? -n : n; }
++long long llabs(long long n) { return (n < 0) ? -n : n; }

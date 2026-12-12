@@ -1,0 +1,115 @@
+From 13eccb16397d0fb6570db4d6b8761dbceb91f446 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 18:38:10 +0100
+Subject: [PATCH 3/3] vold: android_usb gadget support for USB mass storage
+
+3.x kernels have no usb_composite/usb_configuration switch: read
+android0/functions and android0/state and follow android_usb USB_STATE
+uevents.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ib675b530ae4c74bdf0258ee7115f2f616364810e
+---
+ NetlinkHandler.cpp |  2 ++
+ VolumeManager.cpp  | 47 ++++++++++++++++++++++++++++++++++++++++++++++
+ VolumeManager.h    |  2 ++
+ 3 files changed, 51 insertions(+)
+
+diff --git a/NetlinkHandler.cpp b/NetlinkHandler.cpp
+index bd2eaf6..d2ed953 100644
+--- a/NetlinkHandler.cpp
++++ b/NetlinkHandler.cpp
+@@ -55,6 +55,8 @@ void NetlinkHandler::onEvent(NetlinkEvent *evt) {
+     } else if (!strcmp(subsys, "switch")) {
+         vm->handleSwitchEvent(evt);
+ #ifndef USE_USB_MASS_STORAGE_SWITCH
++    } else if (!strcmp(subsys, "android_usb")) {
++        vm->handleAndroidUsbEvent(evt);
+     } else if (!strcmp(subsys, "usb_composite")) {
+         vm->handleUsbCompositeEvent(evt);
+ #endif
+diff --git a/VolumeManager.cpp b/VolumeManager.cpp
+index f9b5d9d..176513b 100644
+--- a/VolumeManager.cpp
++++ b/VolumeManager.cpp
+@@ -73,6 +73,48 @@ VolumeManager::VolumeManager() {
+     readInitialState();
+ }
+ 
++/*
++ * 3.x kernels' android_usb gadget instead of usb_composite: the enabled
++ * functions are in android0/functions, the cable state in android0/state
++ * (CONFIGURED when a host is attached) and changes come as android_usb
++ * uevents with USB_STATE.
++ */
++static bool readSysfsLine(const char *path, char *buf, size_t len) {
++    FILE *fp = fopen(path, "r");
++    if (!fp)
++        return false;
++    bool ok = fgets(buf, len, fp) != NULL;
++    fclose(fp);
++    return ok;
++}
++
++bool VolumeManager::readAndroidUsbState() {
++    char buf[255];
++
++    if (!readSysfsLine("/sys/class/android_usb/android0/functions", buf, sizeof(buf)))
++        return false;
++    mUsbMassStorageEnabled = strstr(buf, "mass_storage") != NULL;
++    if (readSysfsLine("/sys/class/android_usb/android0/state", buf, sizeof(buf)))
++        mUsbConnected = !strncmp(buf, "CONFIGURED", 10);
++    return true;
++}
++
++void VolumeManager::handleAndroidUsbEvent(NetlinkEvent *evt) {
++    const char *state = evt->findParam("USB_STATE");
++    bool oldAvailable = massStorageAvailable();
++    char buf[255];
++
++    if (!state)
++        return;
++    mUsbConnected = !strcmp(state, "CONFIGURED");
++    if (readSysfsLine("/sys/class/android_usb/android0/functions", buf, sizeof(buf)))
++        mUsbMassStorageEnabled = strstr(buf, "mass_storage") != NULL;
++    SLOGD("USB %s (android_usb %s)", mUsbConnected ? "connected" : "disconnected", state);
++    bool newAvailable = massStorageAvailable();
++    if (newAvailable != oldAvailable)
++        notifyUmsAvailable(newAvailable);
++}
++
+ void VolumeManager::readInitialState() {
+     FILE *fp;
+     char state[255];
+@@ -87,6 +129,11 @@ void VolumeManager::readInitialState() {
+             SLOGE("Failed to read usb_mass_storage enabled state (%s)", strerror(errno));
+         }
+         fclose(fp);
++    } else if (readAndroidUsbState()) {
++        SLOGD("android_usb gadget: mass storage %s, USB %s",
++              mUsbMassStorageEnabled ? "enabled" : "disabled",
++              mUsbConnected ? "connected" : "disconnected");
++        return;
+     } else {
+         SLOGD("USB mass storage support is not enabled in the kernel");
+     }
+diff --git a/VolumeManager.h b/VolumeManager.h
+index a9b8b5a..a067234 100644
+--- a/VolumeManager.h
++++ b/VolumeManager.h
+@@ -90,6 +90,7 @@ public:
+     void handleSwitchEvent(NetlinkEvent *evt);
+ #ifndef USE_USB_MASS_STORAGE_SWITCH
+     void handleUsbCompositeEvent(NetlinkEvent *evt);
++    void handleAndroidUsbEvent(NetlinkEvent *evt);
+ #endif
+ 
+     int addVolume(Volume *v);
+@@ -146,6 +147,7 @@ private:
+     bool isMountpointMounted(const char *mp);
+ #ifndef USE_USB_MASS_STORAGE_SWITCH
+     void readInitialState();
++    bool readAndroidUsbState();
+     inline bool massStorageAvailable() const { return mUsbMassStorageEnabled && mUsbConnected; }
+     void notifyUmsAvailable(bool available);
+ #endif

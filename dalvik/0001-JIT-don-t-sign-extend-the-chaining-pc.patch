@@ -1,0 +1,37 @@
+From 8571bd4d2cd351a29d557bb90f66add8e88fa4a0 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 16:25:39 +0100
+Subject: [PATCH] JIT: don't sign-extend the chaining pc
+
+With the code cache mapped above 2GB, (u8) of the int chainingPC
+sign-extended into the case-offset half of the packed/sparse switch
+result, so overflow cases jumped to a bogus dPC and looped forever.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I4c7bfe2f9971f5c98158b64e0e73838abe4c9fc5
+---
+ vm/compiler/codegen/arm/CodegenDriver.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/vm/compiler/codegen/arm/CodegenDriver.c b/vm/compiler/codegen/arm/CodegenDriver.c
+index 011679b6..ced9928f 100644
+--- a/vm/compiler/codegen/arm/CodegenDriver.c
++++ b/vm/compiler/codegen/arm/CodegenDriver.c
+@@ -2589,7 +2589,7 @@ static s8 findPackedSwitchIndex(const u2* switchData, int testVal, int pc)
+     int jumpIndex;
+     int caseDPCOffset = 0;
+     /* In Thumb mode pc is 4 ahead of the "mov r2, pc" instruction */
+-    int chainingPC = (pc + 4) & ~3;
++    u4 chainingPC = ((u4) pc + 4) & ~3;
+ 
+     /*
+      * Packed switch data format:
+@@ -2637,7 +2637,7 @@ static s8 findSparseSwitchIndex(const u2* switchData, int testVal, int pc)
+     int size;
+     const int *keys;
+     const int *entries;
+-    int chainingPC = (pc + 4) & ~3;
++    u4 chainingPC = ((u4) pc + 4) & ~3;
+     int i;
+ 
+     /*

@@ -1,0 +1,86 @@
+From ac941269bb046ea1194b0cbf81cbc4b83dc1b9b7 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 18:25:34 +0100
+Subject: [PATCH 1/3] vold: keep each partition's own major (extended devt)
+
+Partitions past the disk's minor range get the blkext major; vold dropped
+them ('different major than its disk') and built nodes from the disk
+major. Store per-partition majors for mount, format and UMS share.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Id0b5757bb06b3f4409e92cc66d55b8f75f25fff8
+---
+ DirectVolume.cpp | 16 +++++++++++-----
+ DirectVolume.h   |  1 +
+ 2 files changed, 12 insertions(+), 5 deletions(-)
+
+diff --git a/DirectVolume.cpp b/DirectVolume.cpp
+index c4a19e7..b699996 100644
+--- a/DirectVolume.cpp
++++ b/DirectVolume.cpp
+@@ -40,6 +40,7 @@ DirectVolume::DirectVolume(VolumeManager *vm, const char *label,
+     mPaths = new PathCollection();
+     for (int i = 0; i < MAX_PARTITIONS; i++)
+         mPartMinors[i] = -1;
++        mPartMajors[i] = -1;
+     mPendingPartMap = 0;
+     mDiskMajor = -1;
+     mDiskMinor = -1;
+@@ -66,7 +67,9 @@ dev_t DirectVolume::getDiskDevice() {
+ }
+ 
+ dev_t DirectVolume::getShareDevice() {
+-    if (mPartIdx != -1) {
++    if (mPartIdx != -1 && mPartMinors[mPartIdx - 1] != -1) {
++        return MKDEV(mPartMajors[mPartIdx - 1], mPartMinors[mPartIdx - 1]);
++    } else if (mPartIdx != -1) {
+         return MKDEV(mDiskMajor, mPartIdx);
+     } else {
+         return MKDEV(mDiskMajor, mDiskMinor);
+@@ -195,9 +198,11 @@ void DirectVolume::handlePartitionAdded(const char *devpath, NetlinkEvent *evt)
+         mDiskNumParts = part_num;
+     }
+ 
++    /* partitions past the disk's minor range get the extended (blkext)
++     * major: keep each partition's own major */
+     if (major != mDiskMajor) {
+-        SLOGE("Partition '%s' has a different major than its disk!", devpath);
+-        return;
++        SLOGI("Partition '%s' uses extended major %d (disk %d)", devpath,
++              major, mDiskMajor);
+     }
+ #ifdef PARTITION_DEBUG
+     SLOGD("Dv:partAdd: part_num = %d, minor = %d\n", part_num, minor);
+@@ -206,6 +211,7 @@ void DirectVolume::handlePartitionAdded(const char *devpath, NetlinkEvent *evt)
+         SLOGE("Dv:partAdd: ignoring part_num = %d (max: %d)\n", part_num, MAX_PARTITIONS);
+     } else {
+         mPartMinors[part_num -1] = minor;
++        mPartMajors[part_num -1] = major;
+     }
+     mPendingPartMap &= ~(1 << part_num);
+ 
+@@ -347,10 +353,10 @@ int DirectVolume::getDeviceNodes(dev_t *devs, int max) {
+         for (i = 0; i < mDiskNumParts; i++) {
+             if (i == max)
+                 break;
+-            devs[i] = MKDEV(mDiskMajor, mPartMinors[i]);
++            devs[i] = MKDEV(mPartMajors[i], mPartMinors[i]);
+         }
+         return mDiskNumParts;
+     }
+-    devs[0] = MKDEV(mDiskMajor, mPartMinors[mPartIdx -1]);
++    devs[0] = MKDEV(mPartMajors[mPartIdx -1], mPartMinors[mPartIdx -1]);
+     return 1;
+ }
+diff --git a/DirectVolume.h b/DirectVolume.h
+index 65adb60..f5cfdd9 100644
+--- a/DirectVolume.h
++++ b/DirectVolume.h
+@@ -36,6 +36,7 @@ protected:
+     int            mDiskMajor;
+     int            mDiskMinor;
+     int            mPartMinors[MAX_PARTITIONS];
++    int            mPartMajors[MAX_PARTITIONS];  // extended devt (blkext) majors
+     int            mDiskNumParts;
+     unsigned char  mPendingPartMap;
+ 

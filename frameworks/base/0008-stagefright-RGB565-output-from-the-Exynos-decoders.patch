@@ -1,0 +1,84 @@
+From ddf63bc366e7a09ad458bb8987997cbbaa0fb88b Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Sat, 12 Dec 2026 03:11:54 +0100
+Subject: [PATCH 08/10] stagefright: RGB565 output from the Exynos decoders
+
+OMXCodec asks the OMX.Exynos decoders for RGB565 (converted on the
+GScaler); ColorConverter passes RGB565 through to the software renderer.
+1080p playback: player threads ~58% -> ~25% of a core.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I4d7bfc8b53438850b38cb0321531470a2437b2e6
+---
+ media/libstagefright/OMXCodec.cpp             | 11 ++++++----
+ .../colorconversion/ColorConverter.cpp        | 20 +++++++++++++++++++
+ 2 files changed, 27 insertions(+), 4 deletions(-)
+
+diff --git a/media/libstagefright/OMXCodec.cpp b/media/libstagefright/OMXCodec.cpp
+index 4f228f548..5fc6e583a 100644
+--- a/media/libstagefright/OMXCodec.cpp
++++ b/media/libstagefright/OMXCodec.cpp
+@@ -2545,17 +2545,20 @@ status_t OMXCodec::setVideoOutputFormat(
+         CHECK_EQ(format.eCompressionFormat, OMX_VIDEO_CodingUnused);
+ 
+         // Exynos MFC decoders default to tiled NV12; without native windows
+-        // they convert to linear YUV420 planar, which the software renderer
+-        // (ColorConverter) takes
++        // they convert it on the GScaler, straight to the RGB565 the software
++        // renderer posts (ColorConverter just copies it)
++        bool exynosRGB = false;
+         if (!strncmp(mComponentName, "OMX.Exynos.", 11)) {
+-            format.eColorFormat = OMX_COLOR_FormatYUV420Planar;
++            format.eColorFormat = OMX_COLOR_Format16bitRGB565;
++            exynosRGB = true;
+         }
+ 
+         static const int OMX_QCOM_COLOR_FormatYVU420SemiPlanar = 0x7FA30C00;
+         static const int QOMX_COLOR_FormatYVU420PackedSemiPlanar32m4ka = 0x7FA30C01;
+         static const int QOMX_COLOR_FormatYUV420PackedSemiPlanar64x32Tile2m8ka = 0x7FA30C03;
+ 
+-        CHECK(format.eColorFormat == OMX_COLOR_FormatYUV420Planar
++        CHECK(exynosRGB
++               || format.eColorFormat == OMX_COLOR_FormatYUV420Planar
+                || format.eColorFormat == OMX_COLOR_FormatYUV420SemiPlanar
+                || format.eColorFormat == OMX_COLOR_FormatCbYCrY
+                || format.eColorFormat == OMX_QCOM_COLOR_FormatYVU420SemiPlanar
+diff --git a/media/libstagefright/colorconversion/ColorConverter.cpp b/media/libstagefright/colorconversion/ColorConverter.cpp
+index 9ba588ab2..432c1543a 100644
+--- a/media/libstagefright/colorconversion/ColorConverter.cpp
++++ b/media/libstagefright/colorconversion/ColorConverter.cpp
+@@ -50,6 +50,7 @@ bool ColorConverter::isValid() const {
+ 
+     switch (mSrcFormat) {
+         case OMX_COLOR_FormatYUV420Planar:
++        case OMX_COLOR_Format16bitRGB565:  // already converted (Exynos GScaler)
+         case OMX_COLOR_FormatCbYCrY:
+         case OMX_QCOM_COLOR_FormatYVU420SemiPlanar:
+         case OMX_COLOR_FormatYUV420SemiPlanar:
+@@ -85,6 +86,25 @@ void ColorConverter::convert(
+                     width, height, srcBits, srcSkip, dstBits, dstSkip);
+             break;
+ 
++        case OMX_COLOR_Format16bitRGB565:
++        {
++            // the decoder converted on hardware: copy the rows
++            const size_t row = width * 2;
++            const uint8_t *src = (const uint8_t *)srcBits;
++            uint8_t *dst = (uint8_t *)dstBits;
++            const size_t dstStride = dstSkip ? dstSkip : row;
++            if (srcSkip == 0 && dstStride == row) {
++                memcpy(dst, src, row * height);
++            } else {
++                for (size_t y = 0; y < height; ++y) {
++                    memcpy(dst, src, row);
++                    src += row + srcSkip;
++                    dst += dstStride;
++                }
++            }
++            break;
++        }
++
+         case OMX_COLOR_FormatCbYCrY:
+             convertCbYCrY(
+                     width, height, srcBits, srcSkip, dstBits, dstSkip);

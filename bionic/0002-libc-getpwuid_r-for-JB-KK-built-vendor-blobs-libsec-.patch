@@ -1,0 +1,70 @@
+From 4fd7622a15e73b680c4a7b0f24c9ff205c35f763 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 18:39:08 +0100
+Subject: [PATCH 2/4] libc: getpwuid_r for JB/KK-built vendor blobs
+ (libsec-ril)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I8a1b938c37a718da8dc6a239b124ce70f04ae054
+---
+ libc/bionic/stubs.c | 43 +++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 43 insertions(+)
+
+diff --git a/libc/bionic/stubs.c b/libc/bionic/stubs.c
+index d495674..adc6474 100644
+--- a/libc/bionic/stubs.c
++++ b/libc/bionic/stubs.c
+@@ -36,6 +36,7 @@
+ #include <stdlib.h>
+ #include <errno.h>
+ #include <ctype.h>
++#include <string.h>
+ 
+ /** Thread-specific state for the stubs functions
+  **/
+@@ -401,3 +402,45 @@ void endusershell(void)
+     fprintf(stderr, "FIX ME! implement %s() %s:%d\n", __FUNCTION__, __FILE__, __LINE__);
+ }
+ 
++
++/*
++ * getpwuid_r: imported by JB/KK-built vendor blobs (libsec-ril). Built on
++ * getpwuid's per-thread entry, copied into the caller's struct and buffer.
++ */
++static char* copy_pw_string(const char* s, char** buf, size_t* left)
++{
++    size_t len;
++    char* dst;
++
++    if (s == NULL)
++        s = "";
++    len = strlen(s) + 1;
++    if (len > *left)
++        return NULL;
++    dst = *buf;
++    memcpy(dst, s, len);
++    *buf += len;
++    *left -= len;
++    return dst;
++}
++
++int getpwuid_r(uid_t uid, struct passwd* pwd, char* buf, size_t buflen,
++               struct passwd** result)
++{
++    struct passwd* pw;
++    int saved_errno = errno;
++
++    *result = NULL;
++    pw = getpwuid(uid);
++    errno = saved_errno;
++    if (pw == NULL)
++        return ENOENT;
++
++    *pwd = *pw;
++    if ((pwd->pw_name = copy_pw_string(pw->pw_name, &buf, &buflen)) == NULL ||
++        (pwd->pw_dir = copy_pw_string(pw->pw_dir, &buf, &buflen)) == NULL ||
++        (pwd->pw_shell = copy_pw_string(pw->pw_shell, &buf, &buflen)) == NULL)
++        return ERANGE;
++    *result = pwd;
++    return 0;
++}

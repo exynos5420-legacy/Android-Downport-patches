@@ -1,0 +1,312 @@
+From bd81d812f57ad747a4528e202dcf303bf799ea9e Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 19:13:22 +0100
+Subject: [PATCH 05/10] libutils/libcamera_client: KitKat camera blob ABI
+
+- VectorImpl/SortedVectorImpl without the reserved virtual slots (KitKat
+  layout; the CM9 port needed the same for the camera blobs)
+- String8::format, Thread::isRunning/getTid
+- CameraParameters JB/KK keys and getInt64
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: Ib0696d12c9f350e85d4994c6a7e441efe157c33d
+---
+ include/camera/CameraParameters.h | 23 ++++++++++++++++++++++
+ include/utils/String8.h           |  3 +++
+ include/utils/VectorImpl.h        | 16 ----------------
+ include/utils/threads.h           |  6 ++++++
+ libs/camera/CameraParameters.cpp  | 31 ++++++++++++++++++++++++++++++
+ libs/utils/String8.cpp            | 32 +++++++++++++++++++++++++++++++
+ libs/utils/Threads.cpp            | 28 +++++++++++++++++++++++++--
+ libs/utils/VectorImpl.cpp         | 18 +----------------
+ 8 files changed, 122 insertions(+), 35 deletions(-)
+
+diff --git a/include/camera/CameraParameters.h b/include/camera/CameraParameters.h
+index 539142685..a1c6dd91e 100644
+--- a/include/camera/CameraParameters.h
++++ b/include/camera/CameraParameters.h
+@@ -52,6 +52,7 @@ public:
+     void setFloat(const char *key, float value);
+     const char *get(const char *key) const;
+     int getInt(const char *key) const;
++    int64_t getInt64(const char *key) const;
+     float getFloat(const char *key) const;
+ 
+     void remove(const char *key);
+@@ -550,6 +551,28 @@ public:
+     static const char KEY_MANUAL_FOCUS[];
+     static const char KEY_VT_MODE[];
+ 
++    // JB/KK keys used by the KitKat camera blobs (chagalllte)
++    static const char KEY_CITYID[];
++    static const char KEY_WEATHER[];
++    static const char KEY_FOCUS_AREAS[];
++    static const char KEY_METERING_AREAS[];
++    static const char KEY_RECORDING_HINT[];
++    static const char PIXEL_FORMAT_RGBA8888[];
++    static const char KEY_AUTO_EXPOSURE_LOCK[];
++    static const char KEY_MAX_NUM_FOCUS_AREAS[];
++    static const char KEY_VIDEO_STABILIZATION[];
++    static const char KEY_SUPPORTED_VIDEO_SIZES[];
++    static const char KEY_AUTO_WHITEBALANCE_LOCK[];
++    static const char KEY_MAX_NUM_METERING_AREAS[];
++    static const char KEY_VIDEO_SNAPSHOT_SUPPORTED[];
++    static const char FOCUS_MODE_CONTINUOUS_PICTURE[];
++    static const char KEY_MAX_NUM_DETECTED_FACES_HW[];
++    static const char KEY_MAX_NUM_DETECTED_FACES_SW[];
++    static const char KEY_AUTO_EXPOSURE_LOCK_SUPPORTED[];
++    static const char KEY_VIDEO_STABILIZATION_SUPPORTED[];
++    static const char KEY_AUTO_WHITEBALANCE_LOCK_SUPPORTED[];
++    static const char KEY_PREFERRED_PREVIEW_SIZE_FOR_VIDEO[];
++
+     enum {
+         CAMERA_ORIENTATION_UNKNOWN = 0,
+         CAMERA_ORIENTATION_PORTRAIT = 1,
+diff --git a/include/utils/String8.h b/include/utils/String8.h
+index ef0b51a44..e7eba5dd5 100644
+--- a/include/utils/String8.h
++++ b/include/utils/String8.h
+@@ -171,6 +171,9 @@ public:
+             status_t            append(const char* other);
+             status_t            append(const char* other, size_t numChars);
+ 
++    // JB/KK API (used by KitKat camera blobs)
++    static  String8             format(const char* fmt, ...) __attribute__((format (printf, 1, 2)));
++
+             status_t            appendFormat(const char* fmt, ...)
+                     __attribute__((format (printf, 2, 3)));
+ 
+diff --git a/include/utils/VectorImpl.h b/include/utils/VectorImpl.h
+index c4ec2ff97..721dc225d 100644
+--- a/include/utils/VectorImpl.h
++++ b/include/utils/VectorImpl.h
+@@ -106,14 +106,6 @@ protected:
+     virtual void            do_move_backward(void* dest, const void* from, size_t num) const = 0;
+ 
+     // take care of FBC...
+-    virtual void            reservedVectorImpl1();
+-    virtual void            reservedVectorImpl2();
+-    virtual void            reservedVectorImpl3();
+-    virtual void            reservedVectorImpl4();
+-    virtual void            reservedVectorImpl5();
+-    virtual void            reservedVectorImpl6();
+-    virtual void            reservedVectorImpl7();
+-    virtual void            reservedVectorImpl8();
+     
+ private:
+         void* _grow(size_t where, size_t amount);
+@@ -166,14 +158,6 @@ protected:
+     virtual int             do_compare(const void* lhs, const void* rhs) const = 0;
+ 
+     // take care of FBC...
+-    virtual void            reservedSortedVectorImpl1();
+-    virtual void            reservedSortedVectorImpl2();
+-    virtual void            reservedSortedVectorImpl3();
+-    virtual void            reservedSortedVectorImpl4();
+-    virtual void            reservedSortedVectorImpl5();
+-    virtual void            reservedSortedVectorImpl6();
+-    virtual void            reservedSortedVectorImpl7();
+-    virtual void            reservedSortedVectorImpl8();
+ 
+ private:
+             ssize_t         _indexOrderOf(const void* item, size_t* order = 0) const;
+diff --git a/include/utils/threads.h b/include/utils/threads.h
+index 1bcfaede6..afe4c3429 100644
+--- a/include/utils/threads.h
++++ b/include/utils/threads.h
+@@ -513,6 +513,12 @@ public:
+ protected:
+     // exitPending() returns true if requestExit() has been called.
+             bool        exitPending() const;
++
++    // JB/KK API (used by KitKat camera blobs)
++            bool        isRunning() const;
++#if HAVE_ANDROID_OS
++            pid_t       getTid() const;
++#endif
+     
+ private:
+     // Derived class must implement threadLoop(). The thread starts its life
+diff --git a/libs/camera/CameraParameters.cpp b/libs/camera/CameraParameters.cpp
+index 703f2a9c5..72cd84f7c 100644
+--- a/libs/camera/CameraParameters.cpp
++++ b/libs/camera/CameraParameters.cpp
+@@ -261,6 +261,28 @@ const char CameraParameters::KEY_MANUAL_FOCUS[] = "manual-focus";
+ const char CameraParameters::KEY_LUMA_ADAPTION[] = "luma-adaption";
+ const char CameraParameters::KEY_VT_MODE[] = "vt-mode";
+ 
++// JB/KK keys used by the KitKat camera blobs (chagalllte)
++const char CameraParameters::KEY_CITYID[] = "contextualtag-cityid";
++const char CameraParameters::KEY_WEATHER[] = "weather";
++const char CameraParameters::KEY_FOCUS_AREAS[] = "focus-areas";
++const char CameraParameters::KEY_METERING_AREAS[] = "metering-areas";
++const char CameraParameters::KEY_RECORDING_HINT[] = "recording-hint";
++const char CameraParameters::PIXEL_FORMAT_RGBA8888[] = "rgba8888";
++const char CameraParameters::KEY_AUTO_EXPOSURE_LOCK[] = "auto-exposure-lock";
++const char CameraParameters::KEY_MAX_NUM_FOCUS_AREAS[] = "max-num-focus-areas";
++const char CameraParameters::KEY_VIDEO_STABILIZATION[] = "video-stabilization";
++const char CameraParameters::KEY_SUPPORTED_VIDEO_SIZES[] = "video-size-values";
++const char CameraParameters::KEY_AUTO_WHITEBALANCE_LOCK[] = "auto-whitebalance-lock";
++const char CameraParameters::KEY_MAX_NUM_METERING_AREAS[] = "max-num-metering-areas";
++const char CameraParameters::KEY_VIDEO_SNAPSHOT_SUPPORTED[] = "video-snapshot-supported";
++const char CameraParameters::FOCUS_MODE_CONTINUOUS_PICTURE[] = "continuous-picture";
++const char CameraParameters::KEY_MAX_NUM_DETECTED_FACES_HW[] = "max-num-detected-faces-hw";
++const char CameraParameters::KEY_MAX_NUM_DETECTED_FACES_SW[] = "max-num-detected-faces-sw";
++const char CameraParameters::KEY_AUTO_EXPOSURE_LOCK_SUPPORTED[] = "auto-exposure-lock-supported";
++const char CameraParameters::KEY_VIDEO_STABILIZATION_SUPPORTED[] = "video-stabilization-supported";
++const char CameraParameters::KEY_AUTO_WHITEBALANCE_LOCK_SUPPORTED[] = "auto-whitebalance-lock-supported";
++const char CameraParameters::KEY_PREFERRED_PREVIEW_SIZE_FOR_VIDEO[] = "preferred-preview-size-for-video";
++
+ #ifdef CAF_CAMERA_GB_REL
+ static const char* portrait = "portrait";
+ static const char* landscape = "landscape";
+@@ -382,6 +404,15 @@ const char *CameraParameters::get(const char *key) const
+     return v.string();
+ }
+ 
++// JB/KK API (KitKat camera blobs)
++int64_t CameraParameters::getInt64(const char *key) const
++{
++    const char *v = get(key);
++    if (v == 0)
++        return -1;
++    return strtoll(v, 0, 0);
++}
++
+ int CameraParameters::getInt(const char *key) const
+ {
+     const char *v = get(key);
+diff --git a/libs/utils/String8.cpp b/libs/utils/String8.cpp
+index 1c4f80c1f..5508a647f 100644
+--- a/libs/utils/String8.cpp
++++ b/libs/utils/String8.cpp
+@@ -24,6 +24,9 @@
+ #include <private/utils/Static.h>
+ 
+ #include <ctype.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
+ 
+ /*
+  * Functions outside android is below the namespace android, since they use
+@@ -938,3 +941,32 @@ size_t utf16_to_utf8(const char16_t* src, size_t src_len,
+     }
+     return cur - dst;
+ }
++
++namespace android {
++
++// JB/KK String8::format, for KitKat vendor blobs (libexynoscamera)
++String8 String8::format(const char* fmt, ...)
++{
++    char buf[1024];
++    va_list args;
++
++    va_start(args, fmt);
++    int n = vsnprintf(buf, sizeof(buf), fmt, args);
++    va_end(args);
++    if (n < 0)
++        return String8();
++    if ((size_t) n < sizeof(buf))
++        return String8(buf, n);
++
++    char* big = (char*) malloc(n + 1);
++    if (big == NULL)
++        return String8();
++    va_start(args, fmt);
++    vsnprintf(big, n + 1, fmt, args);
++    va_end(args);
++    String8 result(big, n);
++    free(big);
++    return result;
++}
++
++}; // namespace android
+diff --git a/libs/utils/Threads.cpp b/libs/utils/Threads.cpp
+index b1bd82844..59bf438ec 100644
+--- a/libs/utils/Threads.cpp
++++ b/libs/utils/Threads.cpp
+@@ -689,7 +689,7 @@ status_t Thread::readyToRun()
+ 
+ status_t Thread::run(const char* name, int32_t priority, size_t stack)
+ {
+-    Mutex::Autolock _l(mLock);
++    Mutex::Autolock _l(const_cast<Mutex&>(mLock));
+ 
+     if (mRunning) {
+         // thread already started
+@@ -811,7 +811,7 @@ status_t Thread::requestExitAndWait()
+     
+     requestExit();
+ 
+-    Mutex::Autolock _l(mLock);
++    Mutex::Autolock _l(const_cast<Mutex&>(mLock));
+     while (mRunning == true) {
+         mThreadExitedCondition.wait(mLock);
+     }
+@@ -828,3 +828,27 @@ bool Thread::exitPending() const
+ 
+ 
+ };  // namespace android
++
++namespace android {
++
++// JB/KK Thread API, for KitKat vendor blobs (libexynoscamera)
++bool Thread::isRunning() const
++{
++    Mutex::Autolock _l(const_cast<Mutex&>(mLock));
++    return mRunning;
++}
++
++#if HAVE_ANDROID_OS
++pid_t Thread::getTid() const
++{
++    // the tid the child stored in _threadLoop(); -1 before run()
++    Mutex::Autolock _l(const_cast<Mutex&>(mLock));
++    if (!mRunning) {
++        LOGW("Thread (this=%p): getTid() is undefined before run()", this);
++        return -1;
++    }
++    return mTid;
++}
++#endif
++
++}; // namespace android
+diff --git a/libs/utils/VectorImpl.cpp b/libs/utils/VectorImpl.cpp
+index 289c826d3..79fa4a351 100644
+--- a/libs/utils/VectorImpl.cpp
++++ b/libs/utils/VectorImpl.cpp
+@@ -484,14 +484,6 @@ void VectorImpl::_do_move_backward(void* dest, const void* from, size_t num) con
+     do_move_backward(dest, from, num);
+ }
+ 
+-void VectorImpl::reservedVectorImpl1() { }
+-void VectorImpl::reservedVectorImpl2() { }
+-void VectorImpl::reservedVectorImpl3() { }
+-void VectorImpl::reservedVectorImpl4() { }
+-void VectorImpl::reservedVectorImpl5() { }
+-void VectorImpl::reservedVectorImpl6() { }
+-void VectorImpl::reservedVectorImpl7() { }
+-void VectorImpl::reservedVectorImpl8() { }
+ 
+ /*****************************************************************************/
+ 
+@@ -607,15 +599,7 @@ ssize_t SortedVectorImpl::remove(const void* item)
+     }
+     return i;
+ }
+-
+-void SortedVectorImpl::reservedSortedVectorImpl1() { };
+-void SortedVectorImpl::reservedSortedVectorImpl2() { };
+-void SortedVectorImpl::reservedSortedVectorImpl3() { };
+-void SortedVectorImpl::reservedSortedVectorImpl4() { };
+-void SortedVectorImpl::reservedSortedVectorImpl5() { };
+-void SortedVectorImpl::reservedSortedVectorImpl6() { };
+-void SortedVectorImpl::reservedSortedVectorImpl7() { };
+-void SortedVectorImpl::reservedSortedVectorImpl8() { };
++;;;;;;;;
+ 
+ 
+ /*****************************************************************************/

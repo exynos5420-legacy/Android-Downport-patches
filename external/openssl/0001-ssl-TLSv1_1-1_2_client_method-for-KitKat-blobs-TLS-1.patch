@@ -1,0 +1,35 @@
+From fbdc4d0c6f261cf73d11aa4347c00b9c404b8db4 Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 18:59:11 +0100
+Subject: [PATCH] ssl: TLSv1_1/1_2_client_method for KitKat blobs (TLS 1.0
+ fallback)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I1705bb281a591a705c87aede7f26bb23078f0dc7
+---
+ ssl/t1_clnt.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/ssl/t1_clnt.c b/ssl/t1_clnt.c
+index c87af17..7f6bc6b 100644
+--- a/ssl/t1_clnt.c
++++ b/ssl/t1_clnt.c
+@@ -77,3 +77,17 @@ IMPLEMENT_tls1_meth_func(TLSv1_client_method,
+ 			ssl3_connect,
+ 			tls1_get_client_method)
+ 
++
++/*
++ * OpenSSL 1.0.1 entry points imported by KitKat vendor blobs (Samsung gpsd,
++ * SUPL over TLS). 1.0.0 has no TLS 1.1/1.2: hand out the TLS 1.0 method.
++ */
++const SSL_METHOD *TLSv1_1_client_method(void)
++	{
++	return TLSv1_client_method();
++	}
++
++const SSL_METHOD *TLSv1_2_client_method(void)
++	{
++	return TLSv1_client_method();
++	}

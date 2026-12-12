@@ -1,0 +1,42 @@
+From fe9a8ea098c8dd7861362ad8d534c9513d4eb21b Mon Sep 17 00:00:00 2001
+From: j0sh1x <j0sh1x@localhost>
+Date: Fri, 11 Dec 2026 19:34:09 +0100
+Subject: [PATCH 06/10] CameraService: BOARD_CAMERA_PREVIEW_RGB565 preview heap
+ format
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I87aeea9836258362cb3690214182048eec7e41b2
+---
+ services/camera/libcameraservice/Android.mk        | 4 ++++
+ services/camera/libcameraservice/CameraService.cpp | 4 ++++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/services/camera/libcameraservice/Android.mk b/services/camera/libcameraservice/Android.mk
+index 0c35c38ea..dfab35803 100644
+--- a/services/camera/libcameraservice/Android.mk
++++ b/services/camera/libcameraservice/Android.mk
+@@ -126,4 +126,8 @@ ifeq ($(BOARD_LIBCAMERA_MISSING_AUTOFOCUS), true)
+     LOCAL_CFLAGS += -DLIBCAMERA_MISSING_AUTOFOCUS
+ endif
+ 
++ifeq ($(BOARD_CAMERA_PREVIEW_RGB565),true)
++LOCAL_CFLAGS += -DBOARD_CAMERA_PREVIEW_RGB565
++endif
++
+ include $(BUILD_SHARED_LIBRARY)
+diff --git a/services/camera/libcameraservice/CameraService.cpp b/services/camera/libcameraservice/CameraService.cpp
+index 55604fb64..7e52c15b6 100644
+--- a/services/camera/libcameraservice/CameraService.cpp
++++ b/services/camera/libcameraservice/CameraService.cpp
+@@ -719,6 +719,10 @@ status_t CameraService::Client::registerPreviewBuffers() {
+     //    mPixelFormat = HAL_PIXEL_FORMAT_YCrCb_420_SP_ADRENO;
+     LOGI("registerPreviewBuffers: previewFormat = %s and PixelFormat = %d",
+                                                    previewFormat, mPixelFormat);
++#elif defined(BOARD_CAMERA_PREVIEW_RGB565)
++    // the HAL wrapper fills the preview heap with RGB565, which the
++    // software (texture) path of LayerBuffer can show
++    mPixelFormat = HAL_PIXEL_FORMAT_RGB_565;
+ #else
+     // FIXME: don't use a hardcoded format here.
+     mPixelFormat = HAL_PIXEL_FORMAT_YCrCb_420_SP;
