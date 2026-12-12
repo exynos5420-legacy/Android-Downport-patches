@@ -14,3 +14,8 @@ done
 ```
 
 where `$TOP` is the root of the source tree.
+
+The libcore and dalvik patches (TLS 1.3 for the Java SSL stack) need OpenSSL 3.5
+in `external/openssl3`, from
+[android_external_openssl3](https://github.com/exynos5420-legacy/android_external_openssl3)
+branch `cm-7.0`; the system OpenSSL in `external/openssl` stays as it is.
