@@ -1,7 +1,7 @@
 From 3b579be1ead58b213ddbb211a8ebf1f9b16833f7 Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 14:09:38 +0100
-Subject: [PATCH 16/17] SurfaceFlinger: blank the framebuffer on screen off
+Subject: [PATCH 16/18] SurfaceFlinger: blank the framebuffer on screen off
  (BOARD_FB_BLANK_ON_SCREEN_OFF)
 
 Kernels without earlysuspend (autosleep, 3.4+) power the panel down only
