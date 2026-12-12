@@ -1,0 +1,216 @@
+From 62cd6d0b9f35a2243895e88cf07055140503d3ea Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 23:21:54 +0100
+Subject: [PATCH] libgui: per-slot copy-back for software rendering with three
+ buffers
+
+Software-drawn windows (keyboard, SystemUI) redraw only their dirty region
+and get the rest copied back from the last posted buffer. The ICS code
+assumed two buffers; with triple buffering that dropped a frame of
+changes (keys vanishing/flickering). Use the per-slot dirty regions CM
+has for QCOM, over all slots: NATIVE_WINDOW_NUM_BUFFERS is QCOM-only and
+9 is a KitKat query code under ANW_FENCE_COMPAT. Newly allocated buffers
+are redrawn whole.
+
+Debug overrides (read once): debug.sf.layer_buffers, debug.sf.defer_release,
+debug.gui.dequeue_current.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaydQnni6oEqNbF1qzsH
+Change-Id: I2780d40f0b6080060518181b0fd9b84bf2cda83b
+---
+ include/gui/SurfaceTexture.h       |  1 +
+ include/gui/SurfaceTextureClient.h | 12 ++++++++++-
+ libs/gui/SurfaceTexture.cpp        | 16 ++++++++++++++-
+ libs/gui/SurfaceTextureClient.cpp  | 32 ++++++++++++++++++++++++++----
+ services/surfaceflinger/Layer.cpp  | 11 ++++++++--
+ 5 files changed, 64 insertions(+), 8 deletions(-)
+
+diff --git a/include/gui/SurfaceTexture.h b/include/gui/SurfaceTexture.h
+index faf5704300..18be080f49 100644
+--- a/include/gui/SurfaceTexture.h
++++ b/include/gui/SurfaceTexture.h
+@@ -252,6 +252,7 @@ protected:
+     // EGLImage) for all slots.
+     void freeAllBuffersLocked();
+     void releasePendingBufferLocked();
++    static bool allowDequeueCurrentBuffer();
+ 
+     // freeAllBuffersExceptHeadLocked frees the resources (both GraphicBuffer
+     // and EGLImage) for all slots except the head of mQueue
+diff --git a/include/gui/SurfaceTextureClient.h b/include/gui/SurfaceTextureClient.h
+index 9e2e696b2c..7cac91ec80 100644
+--- a/include/gui/SurfaceTextureClient.h
++++ b/include/gui/SurfaceTextureClient.h
+@@ -26,6 +26,13 @@
+ #include <utils/RefBase.h>
+ #include <utils/threads.h>
+ 
++// Software rendering copies back what a partial redraw leaves out; with
++// more than two buffers that needs the dirty region of every slot (QCOM
++// devices and KitKat-driver devices, which triple buffer).
++#if defined(QCOM_HARDWARE) || defined(ANW_FENCE_COMPAT)
++#define STC_PER_SLOT_DIRTY_REGION
++#endif
++
+ namespace android {
+ 
+ class Surface;
+@@ -162,8 +169,11 @@ private:
+     // must be used from the lock/unlock thread
+     sp<GraphicBuffer>           mLockedBuffer;
+     sp<GraphicBuffer>           mPostedBuffer;
+-#ifdef QCOM_HARDWARE
++#ifdef STC_PER_SLOT_DIRTY_REGION
+     mutable Region              mOldDirtyRegion[NUM_BUFFER_SLOTS];
++#ifndef QCOM_HARDWARE
++    bool                        mSlotNeedsFullRedraw[NUM_BUFFER_SLOTS];
++#endif
+ #else
+     mutable Region              mOldDirtyRegion;
+ #endif
+diff --git a/libs/gui/SurfaceTexture.cpp b/libs/gui/SurfaceTexture.cpp
+index 9226946ed1..04ab3efb96 100644
+--- a/libs/gui/SurfaceTexture.cpp
++++ b/libs/gui/SurfaceTexture.cpp
+@@ -26,6 +26,7 @@
+ #include <GLES2/gl2ext.h>
+ 
+ #include <gui/SurfaceTexture.h>
++#include <cutils/properties.h>
+ 
+ #include <hardware/hardware.h>
+ 
+@@ -371,7 +372,7 @@ status_t SurfaceTexture::dequeueBuffer(int *outBuf, uint32_t w, uint32_t h,
+                         "dequeueBuffer: buffer %d is both FREE and current!",
+                         i);
+ 
+-                if (FLAG_ALLOW_DEQUEUE_CURRENT_BUFFER) {
++                if (allowDequeueCurrentBuffer()) {
+                     if (state == BufferSlot::FREE || i == mCurrentTexture) {
+                         foundSync = i;
+                         if (i != mCurrentTexture) {
+@@ -1117,6 +1118,19 @@ void SurfaceTexture::freeBufferLocked(int i) {
+     }
+ }
+ 
++// FLAG_ALLOW_DEQUEUE_CURRENT_BUFFER, overridable for debugging with
++// debug.gui.dequeue_current (0/1, read once)
++bool SurfaceTexture::allowDequeueCurrentBuffer() {
++    static int allow = -1;
++    if (allow < 0) {
++        char value[PROPERTY_VALUE_MAX];
++        property_get("debug.gui.dequeue_current",
++                value, FLAG_ALLOW_DEQUEUE_CURRENT_BUFFER ? "1" : "0");
++        allow = atoi(value) ? 1 : 0;
++    }
++    return allow;
++}
++
+ void SurfaceTexture::setDeferRelease(bool defer) {
+     Mutex::Autolock lock(mMutex);
+     mDeferRelease = defer;
+diff --git a/libs/gui/SurfaceTextureClient.cpp b/libs/gui/SurfaceTextureClient.cpp
+index 8ca6fe9bf5..aef7657aca 100644
+--- a/libs/gui/SurfaceTextureClient.cpp
++++ b/libs/gui/SurfaceTextureClient.cpp
+@@ -47,6 +47,11 @@ SurfaceTextureClient::~SurfaceTextureClient() {
+ }
+ 
+ void SurfaceTextureClient::init() {
++#if defined(STC_PER_SLOT_DIRTY_REGION) && !defined(QCOM_HARDWARE)
++    for (int i = 0; i < NUM_BUFFER_SLOTS; i++) {
++        mSlotNeedsFullRedraw[i] = false;
++    }
++#endif
+     // Initialize the ANativeWindow function pointers.
+     ANativeWindow::setSwapInterval  = hook_setSwapInterval;
+     ANativeWindow::dequeueBuffer    = hook_dequeueBuffer;
+@@ -170,6 +175,10 @@ int SurfaceTextureClient::dequeueBuffer(android_native_buffer_t** buffer) {
+                     result);
+             return result;
+         }
++#if defined(STC_PER_SLOT_DIRTY_REGION) && !defined(QCOM_HARDWARE)
++        // a new buffer has no old content to copy back into
++        mSlotNeedsFullRedraw[buf] = true;
++#endif
+     }
+     *buffer = gbuf.get();
+     return OK;
+@@ -727,16 +736,31 @@ status_t SurfaceTextureClient::lock(
+                     backBuffer->height == frontBuffer->height &&
+                     backBuffer->format == frontBuffer->format);
+ 
++#ifdef STC_PER_SLOT_DIRTY_REGION
+ #ifdef QCOM_HARDWARE
+             int bufferCount;
+ 
+             mSurfaceTexture->query(NATIVE_WINDOW_NUM_BUFFERS, &bufferCount);
+             const int backBufferidx = getSlotFromBufferLocked(out);
++            const bool freshBuffer = false;
++#else
++            // NATIVE_WINDOW_NUM_BUFFERS is QCOM-only (and 9 is a KitKat
++            // query code here): look at every slot, unused ones are empty
++            const int bufferCount = NUM_BUFFER_SLOTS;
++            const int backBufferidx = getSlotFromBufferLocked(out);
++            const bool freshBuffer = backBufferidx >= 0 &&
++                    mSlotNeedsFullRedraw[backBufferidx];
++            if (freshBuffer) {
++                mSlotNeedsFullRedraw[backBufferidx] = false;
++            }
++#endif
++#else
++            const bool freshBuffer = false;
+ #endif
+ 
+-            if (canCopyBack) {
++            if (canCopyBack && !freshBuffer) {
+                 // copy the area that is invalid and not repainted this round
+-#ifdef QCOM_HARDWARE
++#ifdef STC_PER_SLOT_DIRTY_REGION
+                 Region oldDirtyRegion;
+                 for(int i = 0 ; i < bufferCount; i++ ) {
+                     if(i != backBufferidx  && !mOldDirtyRegion[i].isEmpty())
+@@ -753,7 +777,7 @@ status_t SurfaceTextureClient::lock(
+                 // if we can't copy-back anything, modify the user's dirty
+                 // region to make sure they redraw the whole buffer
+                 newDirtyRegion.set(bounds);
+-#ifdef QCOM_HARDWARE
++#ifdef STC_PER_SLOT_DIRTY_REGION
+                 for(int i = 0 ; i < bufferCount; i++ ) {
+                      mOldDirtyRegion[i].clear();
+                 }
+@@ -762,7 +786,7 @@ status_t SurfaceTextureClient::lock(
+ 
+             // keep track of the are of the buffer that is "clean"
+             // (ie: that will be redrawn)
+-#ifdef QCOM_HARDWARE
++#ifdef STC_PER_SLOT_DIRTY_REGION
+             mOldDirtyRegion[backBufferidx] = newDirtyRegion;
+ #else
+             mOldDirtyRegion = newDirtyRegion;
+diff --git a/services/surfaceflinger/Layer.cpp b/services/surfaceflinger/Layer.cpp
+index 86cfc79534..970d6d0402 100644
+--- a/services/surfaceflinger/Layer.cpp
++++ b/services/surfaceflinger/Layer.cpp
+@@ -98,11 +98,18 @@ void Layer::onFirstRef()
+ #else
+     // Triple buffered: with deferred release (below) one buffer is on
+     // screen, one waits for the next composition and one is drawn into.
+-    mSurfaceTexture->setBufferCountServer(3);
++    // debug.sf.layer_buffers overrides the count (debugging).
++    char value[PROPERTY_VALUE_MAX];
++    property_get("debug.sf.layer_buffers", value, "3");
++    int buffers = atoi(value);
++    mSurfaceTexture->setBufferCountServer(buffers >= 2 ? buffers : 3);
+ #endif
+     // Hardware composer overlays scan the buffer out directly: keep the
+     // replaced buffer until the next frame is posted (postFramebuffer).
+-    mSurfaceTexture->setDeferRelease(true);
++    // debug.sf.defer_release=0 turns it off (debugging).
++    char defer[PROPERTY_VALUE_MAX];
++    property_get("debug.sf.defer_release", defer, "1");
++    mSurfaceTexture->setDeferRelease(atoi(defer) != 0);
+ }
+ 
+ Layer::~Layer()
