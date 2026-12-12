@@ -1,0 +1,79 @@
+From 770b9957302666618f07bc180beccd0f8b7f2fe1 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 15:33:25 +0100
+Subject: [PATCH 1/2] init: off-mode charging (androidboot.mode=charger), as in
+ ICS
+
+With androidboot.mode=charger init skips the early-fs/fs/post-fs triggers
+and runs the "charger" trigger instead of early-boot/boot, so the device
+rc can start a charger instead of Android. fs_config: the ramdisk's
+/charger is executable (0750 root:shell).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I94f1e98800a8553818b87e2d19b887aa8e7aef2b
+---
+ include/private/android_filesystem_config.h |  1 +
+ init/init.c                                 | 32 ++++++++++++++-------
+ 2 files changed, 23 insertions(+), 10 deletions(-)
+
+diff --git a/include/private/android_filesystem_config.h b/include/private/android_filesystem_config.h
+index 4451b1c..b26acdf 100644
+--- a/include/private/android_filesystem_config.h
++++ b/include/private/android_filesystem_config.h
+@@ -224,6 +224,7 @@ static struct fs_path_config android_files[] = {
+     { 00755, AID_ROOT,      AID_SHELL,     "system/xbin/*" },
+     { 00755, AID_ROOT,      AID_SHELL,     "system/vendor/bin/*" },
+     { 00750, AID_ROOT,      AID_SHELL,     "sbin/*" },
++    { 00750, AID_ROOT,      AID_SHELL,     "charger*" },   /* off-mode charger (ramdisk root) */
+     { 00755, AID_ROOT,      AID_ROOT,      "bin/*" },
+     { 00750, AID_ROOT,      AID_SHELL,     "init*" },
+     { 00750, AID_ROOT,      AID_SHELL,     "system/etc/init.d/*" },
+diff --git a/init/init.c b/init/init.c
+index 0188ea4..7a428a3 100755
+--- a/init/init.c
++++ b/init/init.c
+@@ -752,22 +752,34 @@ int main(int argc, char **argv)
+ 
+         /* execute all the boot actions to get us started */
+     action_for_each_trigger("init", action_add_queue_tail);
+-    action_for_each_trigger("early-fs", action_add_queue_tail);
+-    action_for_each_trigger("fs", action_add_queue_tail);
+-    action_for_each_trigger("post-fs", action_add_queue_tail);
++
++    /*
++     * Off-mode charging (androidboot.mode=charger, as in ICS): no
++     * filesystems, and the "charger" trigger instead of the boot ones.
++     */
++    int charging_mode = !strcmp(bootmode, "charger");
++    if (!charging_mode) {
++        action_for_each_trigger("early-fs", action_add_queue_tail);
++        action_for_each_trigger("fs", action_add_queue_tail);
++        action_for_each_trigger("post-fs", action_add_queue_tail);
++    }
+ 
+     queue_builtin_action(property_service_init_action, "property_service_init");
+     queue_builtin_action(signal_init_action, "signal_init");
+     queue_builtin_action(check_startup_action, "check_startup");
+ 
+-    /* pause if necessary */
+-    if (battchg_pause) {
+-        action_for_each_trigger("boot-pause", action_add_queue_tail);
+-    }
++    if (charging_mode) {
++        action_for_each_trigger("charger", action_add_queue_tail);
++    } else {
++        /* pause if necessary */
++        if (battchg_pause) {
++            action_for_each_trigger("boot-pause", action_add_queue_tail);
++        }
+ 
+-    /* execute all the boot actions to get us started */
+-    action_for_each_trigger("early-boot", action_add_queue_tail);
+-    action_for_each_trigger("boot", action_add_queue_tail);
++        /* execute all the boot actions to get us started */
++        action_for_each_trigger("early-boot", action_add_queue_tail);
++        action_for_each_trigger("boot", action_add_queue_tail);
++    }
+ 
+         /* run all property triggers based on current state of the properties */
+     queue_builtin_action(queue_property_triggers_action, "queue_property_triggers");
