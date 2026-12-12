@@ -1,0 +1,2751 @@
+From a4bd4179bcd971739a4b78622cb6c8ca0db0f2e0 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 21:34:55 +0100
+Subject: [PATCH 16/17] fingerprint and consumer IR services, keyguard
+ fingerprint unlock (from GB)
+
+- FingerprintManager/FingerprintService (6.0 API backport) with JNI,
+  ConsumerIrManager/ConsumerIrService (4.4) and Samsung IrdaManager
+- keyguard: swipe an enrolled finger on the slider, pattern, PIN or
+  password screen once the credential was entered since boot
+- KeyguardUpdateMonitor re-reads DEVICE_PROVISIONED while unset (HOME on
+  first boot)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I97e66112f704159686e52c653ac98b22307070c6
+---
+ Android.mk                                    |   3 +
+ core/java/android/app/ContextImpl.java        |  32 +
+ core/java/android/content/Context.java        |  31 +
+ .../android/content/pm/PackageManager.java    |  15 +
+ .../android/hardware/ConsumerIrManager.java   | 160 +++++
+ .../android/hardware/IConsumerIrService.aidl  |  25 +
+ core/java/android/hardware/IrdaManager.java   |  96 +++
+ .../fingerprint/FingerprintManager.java       | 409 +++++++++++
+ .../fingerprint/IFingerprintService.aidl      |  49 ++
+ .../IFingerprintServiceReceiver.aidl          |  30 +
+ core/res/AndroidManifest.xml                  |  26 +
+ core/res/res/values/strings.xml               |  29 +
+ data/etc/android.hardware.consumerir.xml      |  21 +
+ data/etc/android.hardware.fingerprint.xml     |  20 +
+ .../policy/impl/KeyguardFingerprint.java      | 259 +++++++
+ .../policy/impl/KeyguardUpdateMonitor.java    |   7 +
+ .../internal/policy/impl/LockScreen.java      |  14 +
+ .../policy/impl/PasswordUnlockScreen.java     |  15 +
+ .../policy/impl/PatternUnlockScreen.java      |  13 +
+ .../com/android/server/ConsumerIrService.java | 118 ++++
+ .../android/server/FingerprintService.java    | 638 ++++++++++++++++++
+ .../java/com/android/server/SystemServer.java |  23 +
+ services/jni/Android.mk                       |   2 +
+ .../com_android_server_ConsumerIrService.cpp  | 115 ++++
+ .../com_android_server_FingerprintService.cpp | 204 ++++++
+ services/jni/onload.cpp                       |   4 +
+ 26 files changed, 2358 insertions(+)
+ create mode 100644 core/java/android/hardware/ConsumerIrManager.java
+ create mode 100644 core/java/android/hardware/IConsumerIrService.aidl
+ create mode 100644 core/java/android/hardware/IrdaManager.java
+ create mode 100644 core/java/android/hardware/fingerprint/FingerprintManager.java
+ create mode 100644 core/java/android/hardware/fingerprint/IFingerprintService.aidl
+ create mode 100644 core/java/android/hardware/fingerprint/IFingerprintServiceReceiver.aidl
+ create mode 100644 data/etc/android.hardware.consumerir.xml
+ create mode 100644 data/etc/android.hardware.fingerprint.xml
+ create mode 100644 policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+ create mode 100644 services/java/com/android/server/ConsumerIrService.java
+ create mode 100644 services/java/com/android/server/FingerprintService.java
+ create mode 100644 services/jni/com_android_server_ConsumerIrService.cpp
+ create mode 100644 services/jni/com_android_server_FingerprintService.cpp
+
+diff --git a/Android.mk b/Android.mk
+index 5ea36b12f0..8f7da3c54a 100644
+--- a/Android.mk
++++ b/Android.mk
+@@ -110,6 +110,9 @@ LOCAL_SRC_FILES += \
+ 	core/java/android/content/pm/IPackageMoveObserver.aidl \
+ 	core/java/android/content/pm/IPackageStatsObserver.aidl \
+ 	core/java/android/database/IContentObserver.aidl \
++	core/java/android/hardware/IConsumerIrService.aidl \
++	core/java/android/hardware/fingerprint/IFingerprintService.aidl \
++	core/java/android/hardware/fingerprint/IFingerprintServiceReceiver.aidl \
+ 	core/java/android/hardware/usb/IUsbManager.aidl \
+ 	core/java/android/net/IConnectivityManager.aidl \
+ 	core/java/android/net/INetworkManagementEventObserver.aidl \
+diff --git a/core/java/android/app/ContextImpl.java b/core/java/android/app/ContextImpl.java
+index a8e40fd3c3..da8266828d 100644
+--- a/core/java/android/app/ContextImpl.java
++++ b/core/java/android/app/ContextImpl.java
+@@ -48,6 +48,10 @@ import android.database.sqlite.SQLiteDatabase.CursorFactory;
+ import android.graphics.Bitmap;
+ import android.graphics.drawable.Drawable;
+ import android.hardware.SensorManager;
++import android.hardware.ConsumerIrManager;
++import android.hardware.IrdaManager;
++import android.hardware.fingerprint.FingerprintManager;
++import android.hardware.fingerprint.IFingerprintService;
+ import android.hardware.usb.IUsbManager;
+ import android.hardware.usb.UsbManager;
+ import android.location.CountryDetector;
+@@ -434,6 +438,34 @@ class ContextImpl extends Context {
+                     return new UsbManager(ctx, IUsbManager.Stub.asInterface(b));
+                 }});
+ 
++        registerService(FINGERPRINT_SERVICE, new ServiceFetcher() {
++                public Object createService(ContextImpl ctx) {
++                    IBinder b = ServiceManager.getService(FINGERPRINT_SERVICE);
++                    if (b == null) {
++                        // No fingerprint feature on this device
++                        return null;
++                    }
++                    return new FingerprintManager(ctx.getOuterContext(),
++                            IFingerprintService.Stub.asInterface(b));
++                }});
++
++        registerService(CONSUMER_IR_SERVICE, new ServiceFetcher() {
++                public Object createService(ContextImpl ctx) {
++                    if (ServiceManager.getService(CONSUMER_IR_SERVICE) == null) {
++                        // No IR transmitter on this device
++                        return null;
++                    }
++                    return new ConsumerIrManager(ctx.getOuterContext());
++                }});
++
++        registerService(IRDA_SERVICE, new ServiceFetcher() {
++                public Object createService(ContextImpl ctx) {
++                    if (ServiceManager.getService(CONSUMER_IR_SERVICE) == null) {
++                        return null;
++                    }
++                    return new IrdaManager(ctx.getOuterContext());
++                }});
++
+         registerService(VIBRATOR_SERVICE, new ServiceFetcher() {
+                 public Object createService(ContextImpl ctx) {
+                     return new Vibrator();
+diff --git a/core/java/android/content/Context.java b/core/java/android/content/Context.java
+index 0d0402e99a..0dbe76d181 100644
+--- a/core/java/android/content/Context.java
++++ b/core/java/android/content/Context.java
+@@ -1800,6 +1800,37 @@ public abstract class Context {
+      */
+     public static final String USB_SERVICE = "usb";
+ 
++    /**
++     * Use with {@link #getSystemService} to retrieve a
++     * {@link android.hardware.fingerprint.FingerprintManager} for handling
++     * management of fingerprints.
++     *
++     * @see #getSystemService
++     * @see android.hardware.fingerprint.FingerprintManager
++     * @hide
++     */
++    public static final String FINGERPRINT_SERVICE = "fingerprint";
++
++    /**
++     * Use with {@link #getSystemService} to retrieve a
++     * {@link android.hardware.ConsumerIrManager} for transmitting infrared
++     * signals from the device.
++     *
++     * @see #getSystemService
++     * @see android.hardware.ConsumerIrManager
++     * @hide
++     */
++    public static final String CONSUMER_IR_SERVICE = "consumer_ir";
++
++    /**
++     * Samsung's name for the IR transmitter (android.hardware.IrdaManager),
++     * looked up by IR remote apps written before Android 4.4.
++     *
++     * @see #getSystemService
++     * @hide
++     */
++    public static final String IRDA_SERVICE = "irda";
++
+     /**
+      * Determine whether the given permission is allowed for a particular
+      * process and user ID running in the system.
+diff --git a/core/java/android/content/pm/PackageManager.java b/core/java/android/content/pm/PackageManager.java
+index c249a530be..a8d292016d 100644
+--- a/core/java/android/content/pm/PackageManager.java
++++ b/core/java/android/content/pm/PackageManager.java
+@@ -925,6 +925,21 @@ public abstract class PackageManager {
+     @SdkConstant(SdkConstantType.FEATURE)
+     public static final String FEATURE_USB_ACCESSORY = "android.hardware.usb.accessory";
+ 
++    /**
++     * Feature for {@link #getSystemAvailableFeatures} and
++     * {@link #hasSystemFeature}: The device has a fingerprint sensor.
++     * @hide
++     */
++    public static final String FEATURE_FINGERPRINT = "android.hardware.fingerprint";
++
++    /**
++     * Feature for {@link #getSystemAvailableFeatures} and
++     * {@link #hasSystemFeature}: The device is capable of communicating with
++     * consumer IR devices.
++     * @hide
++     */
++    public static final String FEATURE_CONSUMER_IR = "android.hardware.consumerir";
++
+     /**
+      * Feature for {@link #getSystemAvailableFeatures} and
+      * {@link #hasSystemFeature}: The SIP API is enabled on the device.
+diff --git a/core/java/android/hardware/ConsumerIrManager.java b/core/java/android/hardware/ConsumerIrManager.java
+new file mode 100644
+index 0000000000..e93cb3fc5d
+--- /dev/null
++++ b/core/java/android/hardware/ConsumerIrManager.java
+@@ -0,0 +1,160 @@
++/*
++ * Copyright (C) 2013 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware;
++
++import android.content.Context;
++import android.os.RemoteException;
++import android.os.ServiceManager;
++import android.util.Log;
++
++/**
++ * Class that operates consumer infrared on the device (Android 4.4 API,
++ * backported).
++ *
++ * <p>
++ * To obtain an instance of the system infrared transmitter, call
++ * {@link android.content.Context#getSystemService(java.lang.String)
++ * Context.getSystemService()} with
++ * {@link android.content.Context#CONSUMER_IR_SERVICE} as the argument.
++ * </p>
++ * Requires the {@link android.Manifest.permission#TRANSMIT_IR} permission.
++ * @hide
++ */
++public final class ConsumerIrManager {
++    private static final String TAG = "ConsumerIr";
++
++    private final String mPackageName;
++    private final IConsumerIrService mService;
++
++    /**
++     * @hide to prevent subclassing from outside of the framework
++     */
++    public ConsumerIrManager(Context context) {
++        mPackageName = context.getPackageName();
++        mService = IConsumerIrService.Stub.asInterface(
++                ServiceManager.getService(Context.CONSUMER_IR_SERVICE));
++    }
++
++    /**
++     * Check whether the device has an infrared emitter.
++     *
++     * @return true if the device has an infrared emitter, else false.
++     */
++    public boolean hasIrEmitter() {
++        if (mService == null) {
++            Log.w(TAG, "no consumer ir service.");
++            return false;
++        }
++
++        try {
++            return mService.hasIrEmitter();
++        } catch (RemoteException e) {
++        }
++        return false;
++    }
++
++    /**
++     * Transmit an infrared pattern
++     * <p>
++     * This method is synchronous; when it returns the pattern has
++     * been transmitted. Only patterns shorter than 2 seconds will
++     * be transmitted.
++     * </p>
++     *
++     * @param carrierFrequency The IR carrier frequency in Hertz.
++     * @param pattern The alternating on/off pattern in microseconds to transmit.
++     */
++    public void transmit(int carrierFrequency, int[] pattern) {
++        if (mService == null) {
++            Log.w(TAG, "failed to transmit; no consumer ir service.");
++            return;
++        }
++
++        try {
++            mService.transmit(mPackageName, carrierFrequency, pattern);
++        } catch (RemoteException e) {
++            Log.w(TAG, "failed to transmit.", e);
++        }
++    }
++
++    /**
++     * Represents a range of carrier frequencies (inclusive) on which the
++     * infrared transmitter can transmit
++     */
++    public final class CarrierFrequencyRange {
++        private final int mMinFrequency;
++        private final int mMaxFrequency;
++
++        /**
++         * Create a segment of a carrier frequency range.
++         *
++         * @param min The minimum transmittable frequency in this range segment.
++         * @param max The maximum transmittable frequency in this range segment.
++         */
++        public CarrierFrequencyRange(int min, int max) {
++            mMinFrequency = min;
++            mMaxFrequency = max;
++        }
++
++        /**
++         * Get the minimum (inclusive) frequency in this range segment.
++         */
++        public int getMinFrequency() {
++            return mMinFrequency;
++        }
++
++        /**
++         * Get the maximum (inclusive) frequency in this range segment.
++         */
++        public int getMaxFrequency() {
++            return mMaxFrequency;
++        }
++    };
++
++    /**
++     * Query the infrared transmitter's supported carrier frequencies
++     *
++     * @return an array of
++     * {@link android.hardware.ConsumerIrManager.CarrierFrequencyRange}
++     * objects representing the ranges that the transmitter can support, or
++     * null if there was an error communicating with the Consumer IR Service.
++     */
++    public CarrierFrequencyRange[] getCarrierFrequencies() {
++        if (mService == null) {
++            Log.w(TAG, "no consumer ir service.");
++            return null;
++        }
++
++        try {
++            int[] freqs = mService.getCarrierFrequencies();
++            if (freqs.length % 2 != 0) {
++                Log.w(TAG, "consumer ir service returned an uneven number of frequencies.");
++                return null;
++            }
++            CarrierFrequencyRange[] range = new CarrierFrequencyRange[freqs.length / 2];
++
++            for (int i = 0; i < freqs.length; i += 2) {
++                range[i / 2] = new CarrierFrequencyRange(freqs[i], freqs[i+1]);
++            }
++            return range;
++        } catch (RemoteException e) {
++        }
++        return null;
++    }
++
++}
+diff --git a/core/java/android/hardware/IConsumerIrService.aidl b/core/java/android/hardware/IConsumerIrService.aidl
+new file mode 100644
+index 0000000000..346c9d0b2d
+--- /dev/null
++++ b/core/java/android/hardware/IConsumerIrService.aidl
+@@ -0,0 +1,25 @@
++/*
++ * Copyright (C) 2013 The Android Open Source Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware;
++
++/** {@hide} */
++interface IConsumerIrService
++{
++    boolean hasIrEmitter();
++    void transmit(String packageName, int carrierFrequency, in int[] pattern);
++    int[] getCarrierFrequencies();
++}
+diff --git a/core/java/android/hardware/IrdaManager.java b/core/java/android/hardware/IrdaManager.java
+new file mode 100644
+index 0000000000..3a9334d93b
+--- /dev/null
++++ b/core/java/android/hardware/IrdaManager.java
+@@ -0,0 +1,96 @@
++/*
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware;
++
++import android.content.Context;
++import android.os.RemoteException;
++import android.os.ServiceManager;
++import android.util.Log;
++
++/**
++ * The IR API of Samsung's pre-4.4 firmwares, which IR remote apps written
++ * for Android older than 4.4 look up by reflection:
++ * <pre>
++ * Object irda = context.getSystemService("irda");
++ * irda.getClass().getMethod("write_irsend", String.class).invoke(irda, code);
++ * </pre>
++ * The code is "carrier,count,count,..." with the on/off durations counted
++ * in carrier periods. Sent through the ConsumerIrService; needs TRANSMIT_IR.
++ * @hide
++ */
++public final class IrdaManager {
++    private static final String TAG = "IrdaManager";
++
++    private final String mPackageName;
++    private final IConsumerIrService mService;
++    private boolean mLastOk;
++
++    /** @hide */
++    public IrdaManager(Context context) {
++        mPackageName = context.getPackageName();
++        mService = IConsumerIrService.Stub.asInterface(
++                ServiceManager.getService(Context.CONSUMER_IR_SERVICE));
++    }
++
++    /** Sends an IR code given as "carrier,count,count,..." (counts in carrier periods). */
++    public void write_irsend(String irCode) {
++        mLastOk = false;
++        if (mService == null || irCode == null) {
++            Log.w(TAG, "no consumer ir service or code");
++            return;
++        }
++        String[] parts = irCode.trim().split("\\s*,\\s*");
++        if (parts.length < 2) {
++            Log.w(TAG, "IR code needs a carrier and at least one duration");
++            return;
++        }
++        try {
++            int carrier = Integer.parseInt(parts[0]);
++            if (carrier <= 0) {
++                throw new NumberFormatException("carrier " + carrier);
++            }
++            int[] pattern = new int[parts.length - 1];
++            for (int i = 1; i < parts.length; i++) {
++                long cycles = Long.parseLong(parts[i]);
++                // carrier periods -> microseconds (the HAL converts back exactly)
++                pattern[i - 1] = (int) ((cycles * 1000000L + carrier / 2) / carrier);
++            }
++            mService.transmit(mPackageName, carrier, pattern);
++            mLastOk = true;
++        } catch (NumberFormatException e) {
++            Log.w(TAG, "Bad IR code: " + irCode);
++        } catch (IllegalArgumentException e) {
++            Log.w(TAG, "IR code rejected: " + e.getMessage());
++        } catch (RemoteException e) {
++            Log.w(TAG, "failed to transmit", e);
++        }
++    }
++
++    /** Whether the last write_irsend() was sent: "1" or "0" (as the sysfs node). */
++    public String read_irsend() {
++        return mLastOk ? "1" : "0";
++    }
++
++    /** Whether the device has an IR emitter. */
++    public boolean hasIrEmitter() {
++        try {
++            return mService != null && mService.hasIrEmitter();
++        } catch (RemoteException e) {
++            return false;
++        }
++    }
++}
+diff --git a/core/java/android/hardware/fingerprint/FingerprintManager.java b/core/java/android/hardware/fingerprint/FingerprintManager.java
+new file mode 100644
+index 0000000000..a2b0969d79
+--- /dev/null
++++ b/core/java/android/hardware/fingerprint/FingerprintManager.java
+@@ -0,0 +1,409 @@
++/*
++ * Copyright (C) 2015 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package android.hardware.fingerprint;
++
++import android.content.Context;
++import android.os.Binder;
++import android.os.Handler;
++import android.os.IBinder;
++import android.os.Looper;
++import android.os.RemoteException;
++import android.util.Log;
++
++/**
++ * Access to the fingerprint sensor: a backport of the Android 6.0
++ * FingerprintManager API (single user, no crypto objects) for pre-M releases.
++ * Get it with {@link Context#getSystemService(String)} and
++ * {@link Context#FINGERPRINT_SERVICE}.
++ *
++ * One operation runs at a time per manager; starting another one, or
++ * calling {@link #cancel()}, ends the running one.
++ * Callbacks arrive on the main thread of the context's process, or on the
++ * thread of the Handler given to the operation.
++ * @hide
++ */
++public class FingerprintManager {
++    private static final String TAG = "FingerprintManager";
++
++    /* Errors (same values as the fingerprint HAL and Android 6.0). */
++    public static final int FINGERPRINT_ERROR_HW_UNAVAILABLE = 1;
++    public static final int FINGERPRINT_ERROR_UNABLE_TO_PROCESS = 2;
++    public static final int FINGERPRINT_ERROR_TIMEOUT = 3;
++    public static final int FINGERPRINT_ERROR_NO_SPACE = 4;
++    public static final int FINGERPRINT_ERROR_CANCELED = 5;
++    public static final int FINGERPRINT_ERROR_UNABLE_TO_REMOVE = 6;
++    public static final int FINGERPRINT_ERROR_LOCKOUT = 7;
++    public static final int FINGERPRINT_ERROR_VENDOR_BASE = 1000;
++
++    /* Acquisition hints (same values as the fingerprint HAL). */
++    public static final int FINGERPRINT_ACQUIRED_GOOD = 0;
++    public static final int FINGERPRINT_ACQUIRED_PARTIAL = 1;
++    public static final int FINGERPRINT_ACQUIRED_INSUFFICIENT = 2;
++    public static final int FINGERPRINT_ACQUIRED_IMAGER_DIRTY = 3;
++    public static final int FINGERPRINT_ACQUIRED_TOO_SLOW = 4;
++    public static final int FINGERPRINT_ACQUIRED_TOO_FAST = 5;
++    public static final int FINGERPRINT_ACQUIRED_VENDOR_BASE = 1000;
++
++    /** Results of {@link #authenticate}. */
++    public static abstract class AuthenticationCallback {
++        /** Unrecoverable error; the operation has ended. */
++        public void onAuthenticationError(int errorCode, CharSequence errString) { }
++        /** Recoverable problem with a swipe, such as "too fast". */
++        public void onAuthenticationHelp(int helpCode, CharSequence helpString) { }
++        /** An enrolled finger matched; the operation has ended. */
++        public void onAuthenticationSucceeded(int fingerId) { }
++        /** A finger did not match; matching goes on. */
++        public void onAuthenticationFailed() { }
++    }
++
++    /** Results of {@link #enroll}. */
++    public static abstract class EnrollmentCallback {
++        public void onEnrollmentError(int errMsgId, CharSequence errString) { }
++        public void onEnrollmentHelp(int helpMsgId, CharSequence helpString) { }
++        /** remaining == 0: the finger is enrolled as fingerId. */
++        public void onEnrollmentProgress(int fingerId, int remaining) { }
++    }
++
++    /** Results of {@link #remove}. */
++    public static abstract class RemovalCallback {
++        public void onRemovalError(int fingerId, int errMsgId, CharSequence errString) { }
++        public void onRemovalSucceeded(int fingerId) { }
++    }
++
++    private final Context mContext;
++    private final IFingerprintService mService;
++    private final IBinder mToken = new Binder();
++    private Handler mHandler;
++
++    private AuthenticationCallback mAuthenticationCallback;
++    private EnrollmentCallback mEnrollmentCallback;
++    private RemovalCallback mRemovalCallback;
++
++    /** @hide */
++    public FingerprintManager(Context context, IFingerprintService service) {
++        mContext = context;
++        mService = service;
++        mHandler = new Handler(context.getMainLooper());
++        if (mService == null) {
++            Log.v(TAG, "FingerprintManagerService was null");
++        }
++    }
++
++    /** Whether a fingerprint sensor is present and working. */
++    public boolean isHardwareDetected() {
++        if (mService == null) {
++            return false;
++        }
++        try {
++            return mService.isHardwareDetected();
++        } catch (RemoteException e) {
++            Log.w(TAG, "isHardwareDetected", e);
++            return false;
++        }
++    }
++
++    /** Whether at least one finger is enrolled. */
++    public boolean hasEnrolledFingerprints() {
++        int[] ids = getEnrolledFingerprints();
++        return ids != null && ids.length > 0;
++    }
++
++    /** The ids of the enrolled fingers (never null). */
++    public int[] getEnrolledFingerprints() {
++        if (mService != null) {
++            try {
++                int[] ids = mService.getEnrolledFingerprints();
++                if (ids != null) {
++                    return ids;
++                }
++            } catch (RemoteException e) {
++                Log.w(TAG, "getEnrolledFingerprints", e);
++            }
++        }
++        return new int[0];
++    }
++
++    public String getFingerprintName(int fingerId) {
++        if (mService == null) {
++            return null;
++        }
++        try {
++            return mService.getFingerprintName(fingerId);
++        } catch (RemoteException e) {
++            Log.w(TAG, "getFingerprintName", e);
++            return null;
++        }
++    }
++
++    /** Needs MANAGE_FINGERPRINT. */
++    public void rename(int fingerId, String newName) {
++        if (mService == null) {
++            return;
++        }
++        try {
++            mService.renameFingerprint(fingerId, newName);
++        } catch (RemoteException e) {
++            Log.w(TAG, "rename", e);
++        }
++    }
++
++    /** Milliseconds until the lockout after too many rejected fingers ends. */
++    public long getLockoutRemaining() {
++        if (mService == null) {
++            return 0;
++        }
++        try {
++            return mService.getLockoutRemaining();
++        } catch (RemoteException e) {
++            return 0;
++        }
++    }
++
++    /** Starts matching swipes against the enrolled fingers. */
++    public void authenticate(AuthenticationCallback callback, Handler handler) {
++        if (callback == null) {
++            throw new IllegalArgumentException("Must supply an authentication callback");
++        }
++        useHandler(handler);
++        clearCallbacks();
++        mAuthenticationCallback = callback;
++        if (mService == null) {
++            postError(FINGERPRINT_ERROR_HW_UNAVAILABLE);
++            return;
++        }
++        try {
++            mService.authenticate(mToken, mReceiver);
++        } catch (RemoteException e) {
++            Log.w(TAG, "authenticate", e);
++            postError(FINGERPRINT_ERROR_HW_UNAVAILABLE);
++        }
++    }
++
++    /**
++     * Enrolls a new finger. The caller must have confirmed the user's lock
++     * screen credential first. Needs MANAGE_FINGERPRINT.
++     */
++    public void enroll(int timeoutSec, EnrollmentCallback callback, Handler handler) {
++        if (callback == null) {
++            throw new IllegalArgumentException("Must supply an enrollment callback");
++        }
++        useHandler(handler);
++        clearCallbacks();
++        mEnrollmentCallback = callback;
++        if (mService == null) {
++            postError(FINGERPRINT_ERROR_HW_UNAVAILABLE);
++            return;
++        }
++        try {
++            mService.enroll(mToken, mReceiver, timeoutSec);
++        } catch (RemoteException e) {
++            Log.w(TAG, "enroll", e);
++            postError(FINGERPRINT_ERROR_HW_UNAVAILABLE);
++        }
++    }
++
++    /** Removes an enrolled finger. Needs MANAGE_FINGERPRINT. */
++    public void remove(int fingerId, RemovalCallback callback, Handler handler) {
++        useHandler(handler);
++        clearCallbacks();
++        mRemovalCallback = callback;
++        if (mService == null) {
++            postError(FINGERPRINT_ERROR_HW_UNAVAILABLE);
++            return;
++        }
++        try {
++            mService.remove(mToken, fingerId, mReceiver);
++        } catch (RemoteException e) {
++            Log.w(TAG, "remove", e);
++            postError(FINGERPRINT_ERROR_UNABLE_TO_REMOVE);
++        }
++    }
++
++    /** Ends the running authentication or enrollment without a callback. */
++    public void cancel() {
++        clearCallbacks();
++        if (mService == null) {
++            return;
++        }
++        try {
++            mService.cancel(mToken);
++        } catch (RemoteException e) {
++            Log.w(TAG, "cancel", e);
++        }
++    }
++
++    private void useHandler(Handler handler) {
++        mHandler = handler != null ? handler : new Handler(mContext.getMainLooper());
++    }
++
++    private void clearCallbacks() {
++        mAuthenticationCallback = null;
++        mEnrollmentCallback = null;
++        mRemovalCallback = null;
++    }
++
++    private void postError(final int error) {
++        mHandler.post(new Runnable() {
++            public void run() {
++                sendError(error);
++            }
++        });
++    }
++
++    private void sendError(int error) {
++        CharSequence msg = getErrorString(mContext, error);
++        if (mEnrollmentCallback != null) {
++            EnrollmentCallback cb = mEnrollmentCallback;
++            mEnrollmentCallback = null;
++            cb.onEnrollmentError(error, msg);
++        } else if (mAuthenticationCallback != null) {
++            AuthenticationCallback cb = mAuthenticationCallback;
++            mAuthenticationCallback = null;
++            cb.onAuthenticationError(error, msg);
++        } else if (mRemovalCallback != null) {
++            RemovalCallback cb = mRemovalCallback;
++            mRemovalCallback = null;
++            cb.onRemovalError(0, error, msg);
++        }
++    }
++
++    /** A user-visible text for an error code. */
++    public static CharSequence getErrorString(Context context, int errMsg) {
++        int id;
++        switch (errMsg) {
++            case FINGERPRINT_ERROR_UNABLE_TO_PROCESS:
++                id = com.android.internal.R.string.fingerprint_error_unable_to_process; break;
++            case FINGERPRINT_ERROR_HW_UNAVAILABLE:
++                id = com.android.internal.R.string.fingerprint_error_hw_not_available; break;
++            case FINGERPRINT_ERROR_NO_SPACE:
++                id = com.android.internal.R.string.fingerprint_error_no_space; break;
++            case FINGERPRINT_ERROR_TIMEOUT:
++                id = com.android.internal.R.string.fingerprint_error_timeout; break;
++            case FINGERPRINT_ERROR_CANCELED:
++                id = com.android.internal.R.string.fingerprint_error_canceled; break;
++            case FINGERPRINT_ERROR_LOCKOUT:
++                id = com.android.internal.R.string.fingerprint_error_lockout; break;
++            case FINGERPRINT_ERROR_UNABLE_TO_REMOVE:
++                id = com.android.internal.R.string.fingerprint_error_unable_to_remove; break;
++            default:
++                return context.getString(com.android.internal.R.string.fingerprint_error_unknown,
++                        errMsg);
++        }
++        return context.getString(id);
++    }
++
++    /** A user-visible hint for an acquisition code, or null for a good swipe. */
++    public static CharSequence getAcquiredString(Context context, int acquireInfo) {
++        int id;
++        switch (acquireInfo) {
++            case FINGERPRINT_ACQUIRED_GOOD:
++                return null;
++            case FINGERPRINT_ACQUIRED_PARTIAL:
++                id = com.android.internal.R.string.fingerprint_acquired_partial; break;
++            case FINGERPRINT_ACQUIRED_INSUFFICIENT:
++                id = com.android.internal.R.string.fingerprint_acquired_insufficient; break;
++            case FINGERPRINT_ACQUIRED_IMAGER_DIRTY:
++                id = com.android.internal.R.string.fingerprint_acquired_imager_dirty; break;
++            case FINGERPRINT_ACQUIRED_TOO_SLOW:
++                id = com.android.internal.R.string.fingerprint_acquired_too_slow; break;
++            case FINGERPRINT_ACQUIRED_TOO_FAST:
++                id = com.android.internal.R.string.fingerprint_acquired_too_fast; break;
++            default:
++                return null;
++        }
++        return context.getString(id);
++    }
++
++    private final IFingerprintServiceReceiver mReceiver = new IFingerprintServiceReceiver.Stub() {
++        public void onEnrollResult(final int fingerId, final int remaining) {
++            mHandler.post(new Runnable() {
++                public void run() {
++                    EnrollmentCallback cb = mEnrollmentCallback;
++                    if (cb == null) {
++                        return;
++                    }
++                    if (remaining == 0) {
++                        mEnrollmentCallback = null;
++                    }
++                    cb.onEnrollmentProgress(fingerId, remaining);
++                }
++            });
++        }
++
++        public void onAcquired(final int acquiredInfo) {
++            mHandler.post(new Runnable() {
++                public void run() {
++                    CharSequence msg = getAcquiredString(mContext, acquiredInfo);
++                    if (msg == null) {
++                        return;
++                    }
++                    if (mEnrollmentCallback != null) {
++                        mEnrollmentCallback.onEnrollmentHelp(acquiredInfo, msg);
++                    } else if (mAuthenticationCallback != null) {
++                        mAuthenticationCallback.onAuthenticationHelp(acquiredInfo, msg);
++                    }
++                }
++            });
++        }
++
++        public void onAuthenticationSucceeded(final int fingerId) {
++            mHandler.post(new Runnable() {
++                public void run() {
++                    AuthenticationCallback cb = mAuthenticationCallback;
++                    mAuthenticationCallback = null;
++                    if (cb != null) {
++                        cb.onAuthenticationSucceeded(fingerId);
++                    }
++                }
++            });
++        }
++
++        public void onAuthenticationFailed() {
++            mHandler.post(new Runnable() {
++                public void run() {
++                    if (mAuthenticationCallback != null) {
++                        mAuthenticationCallback.onAuthenticationFailed();
++                    }
++                }
++            });
++        }
++
++        public void onError(final int error) {
++            mHandler.post(new Runnable() {
++                public void run() {
++                    sendError(error);
++                }
++            });
++        }
++
++        public void onRemoved(final int fingerId, final int remaining) {
++            mHandler.post(new Runnable() {
++                public void run() {
++                    RemovalCallback cb = mRemovalCallback;
++                    if (cb == null) {
++                        return;
++                    }
++                    if (remaining == 0) {
++                        mRemovalCallback = null;
++                    }
++                    cb.onRemovalSucceeded(fingerId);
++                }
++            });
++        }
++    };
++}
+diff --git a/core/java/android/hardware/fingerprint/IFingerprintService.aidl b/core/java/android/hardware/fingerprint/IFingerprintService.aidl
+new file mode 100644
+index 0000000000..87dbe83485
+--- /dev/null
++++ b/core/java/android/hardware/fingerprint/IFingerprintService.aidl
+@@ -0,0 +1,49 @@
++/*
++ * Copyright (C) 2015 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package android.hardware.fingerprint;
++
++import android.hardware.fingerprint.IFingerprintServiceReceiver;
++
++/**
++ * Communication channel from FingerprintManager to FingerprintService
++ * (backport of the Android 6.0 fingerprint service, single user).
++ * @hide
++ */
++interface IFingerprintService {
++    boolean isHardwareDetected();
++
++    int[] getEnrolledFingerprints();
++
++    String getFingerprintName(int fingerId);
++
++    void renameFingerprint(int fingerId, String name);
++
++    /** Starts matching; the result goes to the receiver. */
++    void authenticate(IBinder token, IFingerprintServiceReceiver receiver);
++
++    /** Starts an enrollment; needs MANAGE_FINGERPRINT. */
++    void enroll(IBinder token, IFingerprintServiceReceiver receiver, int timeoutSec);
++
++    /** Stops the operation started with the given token. */
++    void cancel(IBinder token);
++
++    /** Removes one template (fingerId 0: all); needs MANAGE_FINGERPRINT. */
++    void remove(IBinder token, int fingerId, IFingerprintServiceReceiver receiver);
++
++    /** Milliseconds until a lockout after too many rejected fingers ends. */
++    long getLockoutRemaining();
++}
+diff --git a/core/java/android/hardware/fingerprint/IFingerprintServiceReceiver.aidl b/core/java/android/hardware/fingerprint/IFingerprintServiceReceiver.aidl
+new file mode 100644
+index 0000000000..147cee0940
+--- /dev/null
++++ b/core/java/android/hardware/fingerprint/IFingerprintServiceReceiver.aidl
+@@ -0,0 +1,30 @@
++/*
++ * Copyright (C) 2015 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package android.hardware.fingerprint;
++
++/**
++ * Communication channel from the FingerprintService back to FingerprintManager.
++ * @hide
++ */
++oneway interface IFingerprintServiceReceiver {
++    void onEnrollResult(int fingerId, int remaining);
++    void onAcquired(int acquiredInfo);
++    void onAuthenticationSucceeded(int fingerId);
++    void onAuthenticationFailed();
++    void onError(int error);
++    void onRemoved(int fingerId, int remaining);
++}
+diff --git a/core/res/AndroidManifest.xml b/core/res/AndroidManifest.xml
+index 9e6fdf846b..a8b3c9c639 100644
+--- a/core/res/AndroidManifest.xml
++++ b/core/res/AndroidManifest.xml
+@@ -557,6 +557,32 @@
+         android:label="@string/permlab_vibrate"
+         android:description="@string/permdesc_vibrate" />
+ 
++    <!-- Allows an app to use the fingerprint sensor (Android 6.0 backport)
++         @hide not in the platform API before 6.0 -->
++    <permission android:name="android.permission.USE_FINGERPRINT"
++        android:permissionGroup="android.permission-group.HARDWARE_CONTROLS"
++        android:protectionLevel="normal"
++        android:label="@string/permlab_useFingerprint"
++        android:description="@string/permdesc_useFingerprint" />
++
++    <!-- Allows enrolling and removing fingerprint templates. Not for use by
++         third-party applications.
++         @hide not in the platform API before 6.0 -->
++    <permission android:name="android.permission.MANAGE_FINGERPRINT"
++        android:permissionGroup="android.permission-group.SYSTEM_TOOLS"
++        android:protectionLevel="signature"
++        android:label="@string/permlab_manageFingerprint"
++        android:description="@string/permdesc_manageFingerprint" />
++
++    <!-- Allows using the device's IR transmitter, if available (Android 4.4
++         backport)
++         @hide not in the platform API before 4.4 -->
++    <permission android:name="android.permission.TRANSMIT_IR"
++        android:permissionGroup="android.permission-group.HARDWARE_CONTROLS"
++        android:protectionLevel="normal"
++        android:label="@string/permlab_transmitIr"
++        android:description="@string/permdesc_transmitIr" />
++
+     <!-- Allows access to the flashlight -->
+     <permission android:name="android.permission.FLASHLIGHT"
+         android:permissionGroup="android.permission-group.HARDWARE_CONTROLS"
+diff --git a/core/res/res/values/strings.xml b/core/res/res/values/strings.xml
+index 16d7d08eca..8ef0f879d4 100755
+--- a/core/res/res/values/strings.xml
++++ b/core/res/res/values/strings.xml
+@@ -3570,4 +3570,33 @@
+     <string name="symbol_picker_lt">\u2264\u00ab\u2039</string>
+     <string name="symbol_picker_gt">\u2265\u00bb\u203a</string>
+ 
++
++    <!-- Fingerprint (Android 6.0 backport) -->
++    <string name="permlab_useFingerprint">use fingerprint hardware</string>
++    <string name="permdesc_useFingerprint">Allows the app to use fingerprint hardware for authentication.</string>
++    <string name="permlab_manageFingerprint">manage fingerprint hardware</string>
++    <string name="permdesc_manageFingerprint">Allows the app to add and delete fingerprint templates.</string>
++    <!-- Message shown during fingerprint acquisition when the fingerprint cannot be recognized -->
++    <string name="fingerprint_acquired_partial">Partial fingerprint detected. Please try again.</string>
++    <string name="fingerprint_acquired_insufficient">Couldn\'t process fingerprint. Please try again.</string>
++    <string name="fingerprint_acquired_imager_dirty">Fingerprint sensor is dirty. Please clean and try again.</string>
++    <string name="fingerprint_acquired_too_fast">Finger moved too fast. Please try again.</string>
++    <string name="fingerprint_acquired_too_slow">Finger moved too slow. Please try again.</string>
++    <string name="fingerprint_error_hw_not_available">Fingerprint hardware not available.</string>
++    <string name="fingerprint_error_no_space">Fingerprint can\'t be stored. Please remove an existing fingerprint.</string>
++    <string name="fingerprint_error_timeout">Fingerprint time out reached. Try again.</string>
++    <string name="fingerprint_error_canceled">Fingerprint operation canceled.</string>
++    <string name="fingerprint_error_lockout">Too many attempts. Try again later.</string>
++    <string name="fingerprint_error_unable_to_process">Try again.</string>
++    <string name="fingerprint_error_unable_to_remove">Fingerprint can\'t be removed.</string>
++    <string name="fingerprint_error_unknown">Fingerprint error (%d).</string>
++    <!-- Default name of an enrolled finger, %d is its number -->
++    <string name="fingerprint_name_template">Finger <xliff:g id="fingerId" example="1">%d</xliff:g></string>
++    <!-- Lock screen: swipe a finger instead of entering the credential -->
++    <string name="lockscreen_fingerprint_hint">Or swipe your finger over the home key</string>
++    <string name="lockscreen_fingerprint_not_recognized">Fingerprint not recognized</string>
++
++    <!-- Consumer IR (Android 4.4 backport) -->
++    <string name="permlab_transmitIr">transmit infrared</string>
++    <string name="permdesc_transmitIr">Allows the app to use the tablet\'s infrared transmitter.</string>
+ </resources>
+diff --git a/data/etc/android.hardware.consumerir.xml b/data/etc/android.hardware.consumerir.xml
+new file mode 100644
+index 0000000000..84ada94edb
+--- /dev/null
++++ b/data/etc/android.hardware.consumerir.xml
+@@ -0,0 +1,21 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2013 The Android Open Source Project
++
++     Licensed under the Apache License, Version 2.0 (the "License");
++     you may not use this file except in compliance with the License.
++     You may obtain a copy of the License at
++
++          http://www.apache.org/licenses/LICENSE-2.0
++
++     Unless required by applicable law or agreed to in writing, software
++     distributed under the License is distributed on an "AS IS" BASIS,
++     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++     See the License for the specific language governing permissions and
++     limitations under the License.
++-->
++
++<!-- This is the standard feature indicating that the device can communicate
++     using Consumer IR devices. -->
++<permissions>
++    <feature name="android.hardware.consumerir" />
++</permissions>
+diff --git a/data/etc/android.hardware.fingerprint.xml b/data/etc/android.hardware.fingerprint.xml
+new file mode 100644
+index 0000000000..9a5a55c6c1
+--- /dev/null
++++ b/data/etc/android.hardware.fingerprint.xml
+@@ -0,0 +1,20 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2015 The Android Open Source Project
++
++     Licensed under the Apache License, Version 2.0 (the "License");
++     you may not use this file except in compliance with the License.
++     You may obtain a copy of the License at
++
++          http://www.apache.org/licenses/LICENSE-2.0
++
++     Unless required by applicable law or agreed to in writing, software
++     distributed under the License is distributed on an "AS IS" BASIS,
++     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++     See the License for the specific language governing permissions and
++     limitations under the License.
++-->
++
++<!-- This is the standard set of features for a fingerprint sensor. -->
++<permissions>
++    <feature name="android.hardware.fingerprint" />
++</permissions>
+diff --git a/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+new file mode 100644
+index 0000000000..69fec5e53c
+--- /dev/null
++++ b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+@@ -0,0 +1,259 @@
++/*
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.internal.policy.impl;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.hardware.fingerprint.FingerprintManager;
++import android.hardware.fingerprint.IFingerprintService;
++import android.os.IBinder;
++import android.os.ServiceManager;
++import android.os.Handler;
++import android.os.PowerManager;
++import android.os.Vibrator;
++import android.util.Log;
++
++import com.android.internal.R;
++
++/**
++ * Fingerprint unlock for the secure unlock screens (pattern, PIN,
++ * password), as on Android 6.0: while the screen is on, a swipe of an
++ * enrolled finger dismisses the keyguard. The pattern or password stays the
++ * fallback, and as on 6.0 it is required once after every boot before a
++ * finger may unlock.
++ */
++class KeyguardFingerprint {
++    private static final String TAG = "KeyguardFingerprint";
++    private static final boolean DEBUG = false;
++    /** How long a hint stays before the screen's own text is restored. */
++    private static final long HINT_MS = 2000;
++    /** Retry after the service's lockout or an error, at most this often. */
++    private static final long RETRY_MS = 1000;
++
++    interface Host {
++        /** Show a short message in the screen's status/instruction line. */
++        void showMessage(CharSequence text);
++        /** Show the screen's normal status text again. */
++        void restoreStatus();
++    }
++
++    private final Context mContext;
++    private final KeyguardScreenCallback mCallback;
++    private final FingerprintManager mFpm;
++    private final Host mHost;
++    private final Handler mHandler = new Handler();
++    private boolean mListening;
++    private boolean mWaitingForScreen;
++    private int mScreenPolls;
++    /** While waiting for the screen: re-check this often, this many times. */
++    private static final long SCREEN_POLL_MS = 200;
++    private static final int SCREEN_POLLS_MAX = 25;
++
++    /** Set once the pattern/PIN/password was entered since boot. */
++    private static boolean sCredentialEntered;
++
++    /** The screens call this when the user's credential unlocked them. */
++    static void noteCredentialEntered() {
++        sCredentialEntered = true;
++    }
++
++    KeyguardFingerprint(Context context, KeyguardScreenCallback callback,
++            Host host) {
++        mContext = context;
++        mCallback = callback;
++        mHost = host;
++        // A manager of our own: getSystemService() shares one per process (one
++        // token, one callback), so another keyguard screen's cancel() would end
++        // our matching without telling us, and we would never arm again.
++        IBinder b = ServiceManager.getService(Context.FINGERPRINT_SERVICE);
++        mFpm = b == null ? null
++                : new FingerprintManager(context, IFingerprintService.Stub.asInterface(b));
++    }
++
++    /** Whether swiping a finger unlocks (sensor present, a finger enrolled). */
++    boolean isUsable() {
++        return sCredentialEntered && mFpm != null && mFpm.isHardwareDetected() && mFpm.hasEnrolledFingerprints();
++    }
++
++    /** The line to show under the screen's instructions, or null. */
++    CharSequence getHint() {
++        return isUsable() ? mContext.getString(R.string.lockscreen_fingerprint_hint) : null;
++    }
++
++    /** Call from the screen's onResume(). */
++    void start() {
++        if (DEBUG) Log.d(TAG, this + " start: listening=" + mListening + " credential="
++                + sCredentialEntered + " usable=" + (mFpm != null && isUsable()));
++        if (mListening || !isUsable()) {
++            return;
++        }
++        // GB shows the keyguard (and resumes its screen) as the screen goes
++        // off, and resumes it again at screen on before PowerManager reports
++        // the screen on. An armed sensor holds a wake lock: arm it only once
++        // the screen is on, waiting for SCREEN_ON if need be.
++        PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
++        if (pm != null && !pm.isScreenOn()) {
++            waitForScreenOn();
++            return;
++        }
++        stopWaitingForScreen();
++        long lockout = mFpm.getLockoutRemaining();
++        if (lockout > 0) {
++            showHint(FingerprintManager.getErrorString(mContext,
++                    FingerprintManager.FINGERPRINT_ERROR_LOCKOUT));
++            mHandler.postDelayed(mRetry, lockout + RETRY_MS);
++            return;
++        }
++        mListening = true;
++        mFpm.authenticate(mAuthCallback, mHandler);
++        showHint(getHint());
++    }
++
++    private final BroadcastReceiver mScreenOnReceiver = new BroadcastReceiver() {
++        @Override
++        public void onReceive(Context context, Intent intent) {
++            stopWaitingForScreen();
++            start();
++        }
++    };
++
++    /*
++     * The keyguard may resume its screen right after SCREEN_ON was sent, so
++     * the broadcast alone can be missed: poll the screen state for a while
++     * as well. Whichever comes first arms the sensor.
++     */
++    private final Runnable mScreenPoll = new Runnable() {
++        public void run() {
++            if (!mWaitingForScreen) {
++                return;
++            }
++            PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
++            if (pm == null || pm.isScreenOn()) {
++                stopWaitingForScreen();
++                start();
++            } else if (++mScreenPolls < SCREEN_POLLS_MAX) {
++                mHandler.postDelayed(this, SCREEN_POLL_MS);
++            }
++        }
++    };
++
++    private void waitForScreenOn() {
++        if (!mWaitingForScreen) {
++            mWaitingForScreen = true;
++            mContext.registerReceiver(mScreenOnReceiver,
++                    new IntentFilter(Intent.ACTION_SCREEN_ON), null, mHandler);
++        }
++        mScreenPolls = 0;
++        mHandler.removeCallbacks(mScreenPoll);
++        mHandler.postDelayed(mScreenPoll, SCREEN_POLL_MS);
++    }
++
++    private void stopWaitingForScreen() {
++        mHandler.removeCallbacks(mScreenPoll);
++        if (mWaitingForScreen) {
++            mWaitingForScreen = false;
++            try {
++                mContext.unregisterReceiver(mScreenOnReceiver);
++            } catch (IllegalArgumentException e) {
++                // already gone
++            }
++        }
++    }
++
++    /** Call from the screen's onPause() and cleanUp(). */
++    void stop() {
++        if (DEBUG) Log.d(TAG, this + " stop: listening=" + mListening);
++        stopWaitingForScreen();
++        mHandler.removeCallbacks(mRetry);
++        mHandler.removeCallbacks(mRestore);
++        if (mListening) {
++            mListening = false;
++            mFpm.cancel();
++        }
++    }
++
++    private final Runnable mRetry = new Runnable() {
++        public void run() {
++            start();
++        }
++    };
++
++    private final Runnable mRestore = new Runnable() {
++        public void run() {
++            mHost.restoreStatus();
++        }
++    };
++
++    private void showHint(CharSequence text) {
++        if (text == null) {
++            return;
++        }
++        mHost.showMessage(text);
++        mHandler.removeCallbacks(mRestore);
++        mHandler.postDelayed(mRestore, HINT_MS);
++    }
++
++    private void vibrate() {
++        Vibrator v = (Vibrator) mContext.getSystemService(Context.VIBRATOR_SERVICE);
++        if (v != null) {
++            v.vibrate(new long[] { 0, 30, 100, 30 }, -1);
++        }
++    }
++
++    private final FingerprintManager.AuthenticationCallback mAuthCallback =
++            new FingerprintManager.AuthenticationCallback() {
++        @Override
++        public void onAuthenticationSucceeded(int fingerId) {
++            mListening = false;
++            Log.d(TAG, "Unlocked by finger " + fingerId);
++            mCallback.keyguardDone(true);
++            mCallback.reportSuccessfulUnlockAttempt();
++        }
++
++        @Override
++        public void onAuthenticationFailed() {
++            if (DEBUG) Log.d(TAG, "rejected");
++            mCallback.pokeWakelock();
++            vibrate();
++            showHint(mContext.getString(R.string.lockscreen_fingerprint_not_recognized));
++        }
++
++        @Override
++        public void onAuthenticationHelp(int helpCode, CharSequence helpString) {
++            if (DEBUG) Log.d(TAG, "help " + helpCode);
++            mCallback.pokeWakelock();
++            showHint(helpString);
++        }
++
++        @Override
++        public void onAuthenticationError(int errorCode, CharSequence errString) {
++            if (DEBUG) Log.d(TAG, "error " + errorCode);
++            mListening = false;
++            if (errorCode == FingerprintManager.FINGERPRINT_ERROR_CANCELED) {
++                return;
++            }
++            Log.w(TAG, "Fingerprint error " + errorCode);
++            showHint(errString);
++            // Lockout ends after a while; other errors are retried once.
++            long delay = errorCode == FingerprintManager.FINGERPRINT_ERROR_LOCKOUT
++                    ? mFpm.getLockoutRemaining() + RETRY_MS : RETRY_MS * 3;
++            mHandler.postDelayed(mRetry, delay);
++        }
++    };
++}
+diff --git a/policy/src/com/android/internal/policy/impl/KeyguardUpdateMonitor.java b/policy/src/com/android/internal/policy/impl/KeyguardUpdateMonitor.java
+index d7041fc23d..48e3ac659a 100644
+--- a/policy/src/com/android/internal/policy/impl/KeyguardUpdateMonitor.java
++++ b/policy/src/com/android/internal/policy/impl/KeyguardUpdateMonitor.java
+@@ -620,6 +620,13 @@ public class KeyguardUpdateMonitor {
+      *   the setup wizard)
+      */
+     public boolean isDeviceProvisioned() {
++        if (!mDeviceProvisioned) {
++            // A missed DEVICE_PROVISIONED change on first boot left keyguard
++            // treating the device as unprovisioned (HOME ignored) until the
++            // next boot: re-read it until it is set.
++            mDeviceProvisioned = Settings.Secure.getInt(mContext.getContentResolver(),
++                    Settings.Secure.DEVICE_PROVISIONED, 0) != 0;
++        }
+         return mDeviceProvisioned;
+     }
+ 
+diff --git a/policy/src/com/android/internal/policy/impl/LockScreen.java b/policy/src/com/android/internal/policy/impl/LockScreen.java
+index 9c0c0b7b5b..4f9433fc2d 100755
+--- a/policy/src/com/android/internal/policy/impl/LockScreen.java
++++ b/policy/src/com/android/internal/policy/impl/LockScreen.java
+@@ -75,6 +75,7 @@ class LockScreen extends LinearLayout implements KeyguardScreen {
+     private LockPatternUtils mLockPatternUtils;
+     private KeyguardUpdateMonitor mUpdateMonitor;
+     private KeyguardScreenCallback mCallback;
++    private KeyguardFingerprint mFingerprint;
+ 
+     // current configuration state of keyboard and display
+     private int mKeyboardHidden;
+@@ -501,6 +502,16 @@ class LockScreen extends LinearLayout implements KeyguardScreen {
+ 
+         mStatusViewManager = new KeyguardStatusViewManager(this, mUpdateMonitor, mLockPatternUtils,
+                 mCallback, false);
++        // CM9 can show this slider in front of the PIN/pattern/password screen:
++        // a swipe of an enrolled finger here dismisses the whole keyguard too.
++        mFingerprint = new KeyguardFingerprint(context, callback, new KeyguardFingerprint.Host() {
++                    public void showMessage(CharSequence text) {
++                        mStatusViewManager.setInstructionText(text.toString());
++                    }
++                    public void restoreStatus() {
++                        mStatusViewManager.setInstructionText(null);
++                    }
++                });
+ 
+         setFocusable(true);
+         setFocusableInTouchMode(true);
+@@ -640,6 +651,7 @@ class LockScreen extends LinearLayout implements KeyguardScreen {
+     public void onPause() {
+         mStatusViewManager.onPause();
+         mUnlockWidgetMethods.reset(false);
++        mFingerprint.stop();
+     }
+ 
+     private final Runnable mOnResumePing = new Runnable() {
+@@ -652,10 +664,12 @@ class LockScreen extends LinearLayout implements KeyguardScreen {
+     public void onResume() {
+         mStatusViewManager.onResume();
+         postDelayed(mOnResumePing, ON_RESUME_PING_DELAY);
++        mFingerprint.start();
+     }
+ 
+     /** {@inheritDoc} */
+     public void cleanUp() {
++        mFingerprint.stop();
+         mUpdateMonitor.removeCallback(this); // this must be first
+         mLockPatternUtils = null;
+         mUpdateMonitor = null;
+diff --git a/policy/src/com/android/internal/policy/impl/PasswordUnlockScreen.java b/policy/src/com/android/internal/policy/impl/PasswordUnlockScreen.java
+index e7f8e39808..73630b5321 100644
+--- a/policy/src/com/android/internal/policy/impl/PasswordUnlockScreen.java
++++ b/policy/src/com/android/internal/policy/impl/PasswordUnlockScreen.java
+@@ -61,6 +61,7 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+     private static final String TAG = "PasswordUnlockScreen";
+     private final KeyguardUpdateMonitor mUpdateMonitor;
+     private final KeyguardScreenCallback mCallback;
++    private KeyguardFingerprint mFingerprint;
+ 
+     private final boolean mIsAlpha;
+ 
+@@ -101,6 +102,14 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+         LockScreen.setBackground(context, (ViewGroup) findViewById(R.id.root));
+         mStatusViewManager = new KeyguardStatusViewManager(this, mUpdateMonitor, mLockPatternUtils,
+                 mCallback, true);
++        mFingerprint = new KeyguardFingerprint(context, callback, new KeyguardFingerprint.Host() {
++                    public void showMessage(CharSequence text) {
++                        mStatusViewManager.setInstructionText(text.toString());
++                    }
++                    public void restoreStatus() {
++                        mStatusViewManager.setInstructionText(null);
++                    }
++                });
+ 
+         final int quality = lockPatternUtils.getKeyguardStoredPasswordQuality();
+         mIsAlpha = DevicePolicyManager.PASSWORD_QUALITY_ALPHABETIC == quality
+@@ -184,6 +193,7 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+                     String entry = mPasswordEntry.getText().toString();
+                     if (entry.length() > MINIMUM_PASSWORD_LENGTH_BEFORE_REPORT &&
+                             mLockPatternUtils.checkPassword(entry)) {
++                            KeyguardFingerprint.noteCredentialEntered();
+                             mCallback.keyguardDone(true);
+                             mCallback.reportSuccessfulUnlockAttempt();
+                             KeyStore.getInstance().password(entry);
+@@ -280,6 +290,7 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+     /** {@inheritDoc} */
+     public void onPause() {
+         mStatusViewManager.onPause();
++        mFingerprint.stop();
+     }
+ 
+     /** {@inheritDoc} */
+@@ -298,16 +309,20 @@ public class PasswordUnlockScreen extends LinearLayout implements KeyguardScreen
+             handleAttemptLockout(deadline);
+         }
+         mResuming = false;
++
++        mFingerprint.start();
+     }
+ 
+     /** {@inheritDoc} */
+     public void cleanUp() {
++        mFingerprint.stop();
+         mUpdateMonitor.removeCallback(this);
+     }
+ 
+     private void verifyPasswordAndUnlock() {
+         String entry = mPasswordEntry.getText().toString();
+         if (mLockPatternUtils.checkPassword(entry)) {
++            KeyguardFingerprint.noteCredentialEntered();
+             mCallback.keyguardDone(true);
+             mCallback.reportSuccessfulUnlockAttempt();
+             mStatusViewManager.setInstructionText(null);
+diff --git a/policy/src/com/android/internal/policy/impl/PatternUnlockScreen.java b/policy/src/com/android/internal/policy/impl/PatternUnlockScreen.java
+index e366f23724..abef0707f8 100644
+--- a/policy/src/com/android/internal/policy/impl/PatternUnlockScreen.java
++++ b/policy/src/com/android/internal/policy/impl/PatternUnlockScreen.java
+@@ -64,6 +64,7 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+     private LockPatternUtils mLockPatternUtils;
+     private KeyguardUpdateMonitor mUpdateMonitor;
+     private KeyguardScreenCallback mCallback;
++    private KeyguardFingerprint mFingerprint;
+ 
+     /**
+      * whether there is a fallback option available when the pattern is forgotten.
+@@ -173,6 +174,14 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+         LockScreen.setBackground(context, (ViewGroup) findViewById(R.id.root));
+         mKeyguardStatusViewManager = new KeyguardStatusViewManager(this, mUpdateMonitor,
+                 mLockPatternUtils, mCallback, true);
++        mFingerprint = new KeyguardFingerprint(context, callback, new KeyguardFingerprint.Host() {
++                    public void showMessage(CharSequence text) {
++                        mKeyguardStatusViewManager.setInstructionText(text.toString());
++                    }
++                    public void restoreStatus() {
++                        mKeyguardStatusViewManager.setInstructionText(null);
++                    }
++                });
+ 
+         mLockPatternView = (LockPatternView) findViewById(R.id.lockPattern);
+ 
+@@ -262,6 +271,7 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+             mCountdownTimer = null;
+         }
+         mKeyguardStatusViewManager.onPause();
++        mFingerprint.stop();
+     }
+ 
+     /** {@inheritDoc} */
+@@ -297,11 +307,13 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+             updateFooter(FooterMode.Normal);
+         }
+ 
++        mFingerprint.start();
+     }
+ 
+     /** {@inheritDoc} */
+     public void cleanUp() {
+         if (DEBUG) Log.v(TAG, "Cleanup() called on " + this);
++        mFingerprint.stop();
+         mUpdateMonitor.removeCallback(this);
+         mLockPatternUtils = null;
+         mUpdateMonitor = null;
+@@ -345,6 +357,7 @@ class PatternUnlockScreen extends LinearLayoutWithDefaultTouchRecepient
+                         .setDisplayMode(LockPatternView.DisplayMode.Correct);
+                 mKeyguardStatusViewManager.setInstructionText("");
+                 mKeyguardStatusViewManager.updateStatusLines(true);
++                KeyguardFingerprint.noteCredentialEntered();
+                 mCallback.keyguardDone(true);
+                 mCallback.reportSuccessfulUnlockAttempt();
+                 KeyStore.getInstance().password(LockPatternUtils.patternToString(pattern));
+diff --git a/services/java/com/android/server/ConsumerIrService.java b/services/java/com/android/server/ConsumerIrService.java
+new file mode 100644
+index 0000000000..bcc1cccdc9
+--- /dev/null
++++ b/services/java/com/android/server/ConsumerIrService.java
+@@ -0,0 +1,118 @@
++/*
++ * Copyright (C) 2013 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server;
++
++import android.content.Context;
++import android.content.pm.PackageManager;
++import android.hardware.IConsumerIrService;
++import android.os.PowerManager;
++import android.util.Slog;
++
++/**
++ * Consumer IR transmitter service (Android 4.4, backported): hosts the
++ * consumerir HAL. Used by ConsumerIrManager and Samsung's IrdaManager.
++ */
++public class ConsumerIrService extends IConsumerIrService.Stub {
++    private static final String TAG = "ConsumerIrService";
++
++    private static final int MAX_XMIT_TIME = 2000000; /* in microseconds */
++
++    private static native int halOpen();
++    private static native int halTransmit(int halObject, int carrierFrequency, int[] pattern);
++    private static native int[] halGetCarrierFrequencies(int halObject);
++
++    private final Context mContext;
++    private final PowerManager.WakeLock mWakeLock;
++    private final int mNativeHal;
++    private final Object mHalLock = new Object();
++
++    ConsumerIrService(Context context) {
++        mContext = context;
++        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
++        mWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, TAG);
++        mWakeLock.setReferenceCounted(true);
++
++        mNativeHal = halOpen();
++        if (mNativeHal == 0) {
++            Slog.w(TAG, "No consumer IR HAL");
++        }
++    }
++
++    @Override
++    public boolean hasIrEmitter() {
++        return mNativeHal != 0;
++    }
++
++    private void throwIfNoIrEmitter() {
++        if (mNativeHal == 0) {
++            throw new UnsupportedOperationException("IR emitter not available");
++        }
++    }
++
++    @Override
++    public void transmit(String packageName, int carrierFrequency, int[] pattern) {
++        if (mContext.checkCallingOrSelfPermission(android.Manifest.permission.TRANSMIT_IR)
++                != PackageManager.PERMISSION_GRANTED) {
++            throw new SecurityException("Requires TRANSMIT_IR permission");
++        }
++
++        long totalXmitTime = 0;
++
++        for (int slice : pattern) {
++            if (slice <= 0) {
++                throw new IllegalArgumentException("Non-positive IR slice");
++            }
++            totalXmitTime += slice;
++        }
++
++        if (totalXmitTime > MAX_XMIT_TIME) {
++            throw new IllegalArgumentException("IR pattern too long");
++        }
++
++        throwIfNoIrEmitter();
++
++        // The FPGA driver sleeps for the emission: stay awake meanwhile.
++        mWakeLock.acquire();
++        try {
++            // Right now there is no mechanism to ensure fair queing of IR requests
++            synchronized (mHalLock) {
++                int err = halTransmit(mNativeHal, carrierFrequency, pattern);
++
++                if (err < 0) {
++                    Slog.e(TAG, "Error transmitting: " + err);
++                }
++            }
++        } finally {
++            mWakeLock.release();
++        }
++    }
++
++    @Override
++    public int[] getCarrierFrequencies() {
++        if (mContext.checkCallingOrSelfPermission(android.Manifest.permission.TRANSMIT_IR)
++                != PackageManager.PERMISSION_GRANTED) {
++            throw new SecurityException("Requires TRANSMIT_IR permission");
++        }
++
++        throwIfNoIrEmitter();
++
++        synchronized(mHalLock) {
++            return halGetCarrierFrequencies(mNativeHal);
++        }
++    }
++}
+diff --git a/services/java/com/android/server/FingerprintService.java b/services/java/com/android/server/FingerprintService.java
+new file mode 100644
+index 0000000000..00d5581606
+--- /dev/null
++++ b/services/java/com/android/server/FingerprintService.java
+@@ -0,0 +1,638 @@
++/*
++ * Copyright (C) 2014 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server;
++
++import android.content.BroadcastReceiver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.content.pm.PackageManager;
++import android.hardware.fingerprint.FingerprintManager;
++import android.hardware.fingerprint.IFingerprintService;
++import android.hardware.fingerprint.IFingerprintServiceReceiver;
++import android.os.Binder;
++import android.os.Handler;
++import android.os.HandlerThread;
++import android.os.IBinder;
++import android.os.Message;
++import android.os.RemoteException;
++import android.os.SystemClock;
++import android.util.Slog;
++
++import java.io.DataInputStream;
++import java.io.DataOutputStream;
++import java.io.File;
++import java.io.FileDescriptor;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.IOException;
++import java.io.PrintWriter;
++import java.security.SecureRandom;
++import java.util.Properties;
++import java.util.TreeSet;
++
++/**
++ * Fingerprint service: hosts the fingerprint HAL (2.1 ABI) and lets one
++ * client at a time enroll, authenticate or remove fingers. Backport of the
++ * Android 6.0 FingerprintService for a single user.
++ *
++ * All HAL calls run on one thread. A new operation preempts the running one,
++ * whose client gets FINGERPRINT_ERROR_CANCELED.
++ */
++public class FingerprintService extends IFingerprintService.Stub {
++    private static final String TAG = "FingerprintService";
++    private static final boolean DEBUG = true;
++
++    static final String MANAGE_FINGERPRINT = "android.permission.MANAGE_FINGERPRINT";
++    static final String USE_FINGERPRINT = "android.permission.USE_FINGERPRINT";
++
++    /** Directory the HAL keeps its templates in (made by init). */
++    private static final String FP_DATA_DIR = "/data/system/fingerprint";
++    private static final String NAMES_FILE = "names.properties";
++    private static final String SID_FILE = "sid";
++
++    private static final int MAX_FAILED_ATTEMPTS = 5;
++    private static final long LOCKOUT_MS = 30 * 1000;
++    private static final int DEFAULT_ENROLL_TIMEOUT_SEC = 60;
++
++    /* HAL message types (hardware/fingerprint.h) */
++    private static final int HAL_ERROR = -1;
++    private static final int HAL_ACQUIRED = 1;
++    private static final int HAL_TEMPLATE_ENROLLING = 3;
++    private static final int HAL_TEMPLATE_REMOVED = 4;
++    private static final int HAL_AUTHENTICATED = 5;
++    private static final int HAL_TEMPLATE_ENUMERATING = 6;
++
++    private static final int MSG_HAL = 1;
++    private static final int MSG_OPEN = 2;
++    private static final int MSG_START = 3;
++    private static final int MSG_CANCEL = 4;
++    private static final int MSG_SCREEN_OFF = 5;
++
++    private static final int OP_AUTHENTICATE = 1;
++    private static final int OP_ENROLL = 2;
++    private static final int OP_REMOVE = 3;
++
++    private native boolean nativeOpen(String path);
++    private native int nativeEnroll(long userId, int timeoutSec);
++    private native int nativePostEnroll();
++    private native int nativeAuthenticate(long opId);
++    private native int nativeCancel();
++    private native int nativeRemove(int fingerId);
++    private native int nativeEnumerate();
++
++    /** A client's operation. */
++    private final class Client implements IBinder.DeathRecipient {
++        final IBinder token;
++        final IFingerprintServiceReceiver receiver;
++        final int op;
++        final int arg;
++
++        Client(IBinder token, IFingerprintServiceReceiver receiver, int op, int arg) {
++            this.token = token;
++            this.receiver = receiver;
++            this.op = op;
++            this.arg = arg;
++        }
++
++        public void binderDied() {
++            Slog.w(TAG, "Client died, cancelling");
++            mHandler.obtainMessage(MSG_CANCEL, token).sendToTarget();
++        }
++    }
++
++    private final Context mContext;
++    private final HandlerThread mThread;
++    private final Handler mHandler;
++
++    // Written on the handler thread only; read under the object lock.
++    private volatile boolean mHardwareDetected;
++    private final TreeSet<Integer> mEnrolled = new TreeSet<Integer>();
++    private final Properties mNames = new Properties();
++    private long mSecureUserId;
++
++    // Handler thread state
++    private Client mCurrent;
++    private int mFailedAttempts;
++    private long mLockoutUntil;
++
++    public FingerprintService(Context context) {
++        mContext = context;
++        mThread = new HandlerThread(TAG, android.os.Process.THREAD_PRIORITY_FOREGROUND);
++        mThread.start();
++        mHandler = new Handler(mThread.getLooper()) {
++            @Override
++            public void handleMessage(Message msg) {
++                switch (msg.what) {
++                    case MSG_HAL:
++                        handleHalMessage(msg.arg1, msg.arg2, (Integer) msg.obj);
++                        break;
++                    case MSG_OPEN:
++                        handleOpen();
++                        break;
++                    case MSG_START:
++                        handleStart((Client) msg.obj);
++                        break;
++                    case MSG_CANCEL:
++                        handleCancel((IBinder) msg.obj);
++                        break;
++                    case MSG_SCREEN_OFF:
++                        handleScreenOff();
++                        break;
++                }
++            }
++        };
++        // Opening calibrates the sensor (about a second): not on the boot path.
++        mHandler.sendEmptyMessage(MSG_OPEN);
++
++        // A waiting sensor keeps its SPI clock and a wake lock: matching stops
++        // when the screen goes off, so no client keeps the device awake.
++        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
++        mContext.registerReceiver(new BroadcastReceiver() {
++            @Override
++            public void onReceive(Context context, Intent intent) {
++                mHandler.sendEmptyMessage(MSG_SCREEN_OFF);
++            }
++        }, filter, null, mHandler);
++    }
++
++    /** Called from HAL threads (JNI) with the HAL's locks held: only queue. */
++    @SuppressWarnings("unused")
++    private void onHalMessage(int type, int arg1, int arg2) {
++        mHandler.obtainMessage(MSG_HAL, type, arg1, Integer.valueOf(arg2)).sendToTarget();
++    }
++
++    // ---------------------------------------------------------------- handler
++
++    private void handleOpen() {
++        File dir = new File(FP_DATA_DIR);
++        if (!dir.isDirectory()) {
++            // init's mkdir runs before /data/system exists on a fresh /data
++            if (!dir.mkdirs()) {
++                Slog.e(TAG, "Cannot create " + FP_DATA_DIR + "; fingerprint disabled");
++                return;
++            }
++            android.os.FileUtils.setPermissions(FP_DATA_DIR,
++                    android.os.FileUtils.S_IRWXU, -1, -1);
++        }
++        loadNames();
++        mSecureUserId = loadSecureUserId();
++        boolean ok = false;
++        try {
++            ok = nativeOpen(FP_DATA_DIR);
++        } catch (UnsatisfiedLinkError e) {
++            Slog.e(TAG, "No fingerprint JNI", e);
++        }
++        if (!ok) {
++            Slog.i(TAG, "No fingerprint hardware");
++            return;
++        }
++        mHardwareDetected = true;
++        synchronized (this) {
++            mEnrolled.clear();
++        }
++        nativeEnumerate();
++    }
++
++    private void handleStart(Client client) {
++        if (!mHardwareDetected) {
++            sendError(client, FingerprintManager.FINGERPRINT_ERROR_HW_UNAVAILABLE);
++            return;
++        }
++        if (mCurrent != null) {
++            Client old = mCurrent;
++            if (DEBUG) Slog.d(TAG, "op " + client.op + " preempts op " + old.op);
++            stopCurrent();
++            if (old.token != client.token) {
++                sendError(old, FingerprintManager.FINGERPRINT_ERROR_CANCELED);
++            }
++        }
++        if (client.op == OP_AUTHENTICATE && lockoutRemaining() > 0) {
++            sendError(client, FingerprintManager.FINGERPRINT_ERROR_LOCKOUT);
++            return;
++        }
++
++        try {
++            client.token.linkToDeath(client, 0);
++        } catch (RemoteException e) {
++            return; // already dead
++        }
++        mCurrent = client;
++
++        int ret;
++        switch (client.op) {
++            case OP_AUTHENTICATE:
++                ret = nativeAuthenticate(0);
++                break;
++            case OP_ENROLL:
++                ret = nativeEnroll(mSecureUserId, client.arg);
++                break;
++            case OP_REMOVE:
++                ret = nativeRemove(client.arg);
++                break;
++            default:
++                ret = -1;
++        }
++        if (DEBUG) Slog.d(TAG, "start op " + client.op + " -> " + ret);
++        if (ret != 0) {
++            int error = client.op == OP_REMOVE
++                    ? FingerprintManager.FINGERPRINT_ERROR_UNABLE_TO_REMOVE
++                    : FingerprintManager.FINGERPRINT_ERROR_UNABLE_TO_PROCESS;
++            if (mCurrent == client) {
++                finishCurrent();
++                sendError(client, error);
++            }
++        }
++    }
++
++    private void handleCancel(IBinder token) {
++        if (DEBUG) Slog.d(TAG, "cancel from " + token + ", current " + (mCurrent == null ? null : mCurrent.token));
++        if (mCurrent != null && mCurrent.token == token) {
++            stopCurrent();
++        }
++    }
++
++    private void handleScreenOff() {
++        if (mCurrent != null && mCurrent.op == OP_AUTHENTICATE) {
++            if (DEBUG) Slog.d(TAG, "Screen off: cancelling authentication");
++            Client c = mCurrent;
++            stopCurrent();
++            sendError(c, FingerprintManager.FINGERPRINT_ERROR_CANCELED);
++        }
++    }
++
++    /** Ends the running operation in the HAL; the client is not told. */
++    private void stopCurrent() {
++        Client c = mCurrent;
++        finishCurrent();
++        if (c.op == OP_AUTHENTICATE || c.op == OP_ENROLL) {
++            // The HAL answers with FINGERPRINT_ERROR_CANCELED, which is dropped:
++            // there is no current client any more.
++            nativeCancel();
++        }
++        if (c.op == OP_ENROLL) {
++            nativePostEnroll();
++        }
++    }
++
++    private void finishCurrent() {
++        if (mCurrent != null) {
++            mCurrent.token.unlinkToDeath(mCurrent, 0);
++            mCurrent = null;
++        }
++    }
++
++    private void handleHalMessage(int type, int arg1, int arg2) {
++        if (DEBUG) Slog.d(TAG, "HAL msg " + type + " " + arg1 + " " + arg2);
++        Client c = mCurrent;
++        switch (type) {
++            case HAL_TEMPLATE_ENUMERATING:
++                if (arg1 != 0) {
++                    synchronized (this) {
++                        mEnrolled.add(arg1);
++                    }
++                }
++                if (arg2 == 0) {
++                    pruneNames();
++                }
++                return;
++
++            case HAL_TEMPLATE_ENROLLING:
++                if (arg2 == 0 && arg1 != 0) {
++                    synchronized (this) {
++                        mEnrolled.add(arg1);
++                        if (mNames.getProperty(Integer.toString(arg1)) == null) {
++                            mNames.setProperty(Integer.toString(arg1),
++                                    defaultName(arg1));
++                        }
++                    }
++                    saveNames();
++                }
++                if (c != null && c.op == OP_ENROLL) {
++                    if (arg2 == 0) {
++                        finishCurrent();
++                        nativePostEnroll();
++                    }
++                    try {
++                        c.receiver.onEnrollResult(arg1, arg2);
++                    } catch (RemoteException e) {
++                        // dead client
++                    }
++                }
++                return;
++
++            case HAL_TEMPLATE_REMOVED:
++                if (arg1 != 0) {
++                    synchronized (this) {
++                        mEnrolled.remove(arg1);
++                        mNames.remove(Integer.toString(arg1));
++                    }
++                    saveNames();
++                }
++                if (c != null && c.op == OP_REMOVE) {
++                    if (arg2 == 0) {
++                        finishCurrent();
++                    }
++                    try {
++                        c.receiver.onRemoved(arg1, arg2);
++                    } catch (RemoteException e) {
++                    }
++                }
++                return;
++
++            case HAL_ACQUIRED:
++                if (c != null && c.op != OP_REMOVE) {
++                    try {
++                        c.receiver.onAcquired(arg1);
++                    } catch (RemoteException e) {
++                    }
++                }
++                return;
++
++            case HAL_AUTHENTICATED:
++                if (c == null || c.op != OP_AUTHENTICATE) {
++                    return;
++                }
++                if (arg1 != 0) {
++                    mFailedAttempts = 0;
++                    finishCurrent();
++                    try {
++                        c.receiver.onAuthenticationSucceeded(arg1);
++                    } catch (RemoteException e) {
++                    }
++                } else {
++                    mFailedAttempts++;
++                    try {
++                        c.receiver.onAuthenticationFailed();
++                    } catch (RemoteException e) {
++                    }
++                    if (mFailedAttempts >= MAX_FAILED_ATTEMPTS) {
++                        Slog.w(TAG, "Too many rejected fingers, locking out");
++                        mLockoutUntil = SystemClock.elapsedRealtime() + LOCKOUT_MS;
++                        mFailedAttempts = 0;
++                        stopCurrent();
++                        sendError(c, FingerprintManager.FINGERPRINT_ERROR_LOCKOUT);
++                    }
++                }
++                return;
++
++            case HAL_ERROR:
++                if (arg1 == FingerprintManager.FINGERPRINT_ERROR_CANCELED) {
++                    // Answer to our own cancel (or the end of an operation).
++                    return;
++                }
++                if (c != null) {
++                    boolean wasEnroll = c.op == OP_ENROLL;
++                    finishCurrent();
++                    if (wasEnroll) {
++                        nativePostEnroll();
++                    }
++                    sendError(c, arg1);
++                }
++                return;
++        }
++    }
++
++    private void sendError(Client c, int error) {
++        try {
++            c.receiver.onError(error);
++        } catch (RemoteException e) {
++        }
++    }
++
++    private long lockoutRemaining() {
++        long left = mLockoutUntil - SystemClock.elapsedRealtime();
++        return left > 0 ? left : 0;
++    }
++
++    // ---------------------------------------------------------------- storage
++
++    private String defaultName(int fingerId) {
++        int n = 1;
++        synchronized (this) {
++            n = mEnrolled.size();
++        }
++        return mContext.getString(com.android.internal.R.string.fingerprint_name_template, n);
++    }
++
++    private void loadNames() {
++        File f = new File(FP_DATA_DIR, NAMES_FILE);
++        if (!f.exists()) {
++            return;
++        }
++        FileInputStream in = null;
++        try {
++            in = new FileInputStream(f);
++            synchronized (this) {
++                mNames.load(in);
++            }
++        } catch (IOException e) {
++            Slog.w(TAG, "Cannot read finger names", e);
++        } finally {
++            closeQuietly(in);
++        }
++    }
++
++    private void saveNames() {
++        File f = new File(FP_DATA_DIR, NAMES_FILE);
++        File tmp = new File(FP_DATA_DIR, NAMES_FILE + ".tmp");
++        FileOutputStream out = null;
++        try {
++            out = new FileOutputStream(tmp);
++            synchronized (this) {
++                mNames.store(out, null);
++            }
++            out.getFD().sync();
++            out.close();
++            out = null;
++            if (!tmp.renameTo(f)) {
++                Slog.w(TAG, "Cannot replace " + f);
++            }
++        } catch (IOException e) {
++            Slog.w(TAG, "Cannot write finger names", e);
++        } finally {
++            closeQuietly(out);
++        }
++    }
++
++    /** Drops names of templates the HAL no longer has. */
++    private void pruneNames() {
++        boolean changed = false;
++        synchronized (this) {
++            for (Object key : mNames.keySet().toArray()) {
++                try {
++                    if (!mEnrolled.contains(Integer.parseInt((String) key))) {
++                        mNames.remove(key);
++                        changed = true;
++                    }
++                } catch (NumberFormatException e) {
++                    mNames.remove(key);
++                    changed = true;
++                }
++            }
++        }
++        if (changed) {
++            saveNames();
++        }
++    }
++
++    /**
++     * The id the HAL binds templates to (the "secure user id" a gatekeeper
++     * would hand out on 6.0). Random, kept across boots, never 0.
++     */
++    private long loadSecureUserId() {
++        File f = new File(FP_DATA_DIR, SID_FILE);
++        long sid = 0;
++        DataInputStream in = null;
++        try {
++            if (f.exists()) {
++                in = new DataInputStream(new FileInputStream(f));
++                sid = in.readLong();
++            }
++        } catch (IOException e) {
++            Slog.w(TAG, "Cannot read " + f, e);
++        } finally {
++            closeQuietly(in);
++        }
++        if (sid != 0) {
++            return sid;
++        }
++        SecureRandom rng = new SecureRandom();
++        while (sid == 0) {
++            sid = rng.nextLong();
++        }
++        DataOutputStream out = null;
++        try {
++            out = new DataOutputStream(new FileOutputStream(f));
++            out.writeLong(sid);
++        } catch (IOException e) {
++            Slog.w(TAG, "Cannot write " + f, e);
++        } finally {
++            closeQuietly(out);
++        }
++        return sid;
++    }
++
++    private static void closeQuietly(java.io.Closeable c) {
++        if (c != null) {
++            try {
++                c.close();
++            } catch (IOException e) {
++            }
++        }
++    }
++
++    // ---------------------------------------------------------------- binder
++
++    private void checkPermission(String permission) {
++        mContext.enforceCallingOrSelfPermission(permission,
++                "Must have " + permission + " permission.");
++    }
++
++    public boolean isHardwareDetected() {
++        checkPermission(USE_FINGERPRINT);
++        return mHardwareDetected;
++    }
++
++    public int[] getEnrolledFingerprints() {
++        checkPermission(USE_FINGERPRINT);
++        synchronized (this) {
++            int[] ids = new int[mEnrolled.size()];
++            int i = 0;
++            for (Integer id : mEnrolled) {
++                ids[i++] = id;
++            }
++            return ids;
++        }
++    }
++
++    public String getFingerprintName(int fingerId) {
++        checkPermission(USE_FINGERPRINT);
++        synchronized (this) {
++            return mNames.getProperty(Integer.toString(fingerId));
++        }
++    }
++
++    public void renameFingerprint(final int fingerId, String name) {
++        checkPermission(MANAGE_FINGERPRINT);
++        if (name == null) {
++            return;
++        }
++        synchronized (this) {
++            if (!mEnrolled.contains(fingerId)) {
++                return;
++            }
++            mNames.setProperty(Integer.toString(fingerId), name);
++        }
++        mHandler.post(new Runnable() {
++            public void run() {
++                saveNames();
++            }
++        });
++    }
++
++    public void authenticate(IBinder token, IFingerprintServiceReceiver receiver) {
++        checkPermission(USE_FINGERPRINT);
++        start(new Client(token, receiver, OP_AUTHENTICATE, 0));
++    }
++
++    public void enroll(IBinder token, IFingerprintServiceReceiver receiver, int timeoutSec) {
++        checkPermission(MANAGE_FINGERPRINT);
++        start(new Client(token, receiver, OP_ENROLL,
++                timeoutSec > 0 ? timeoutSec : DEFAULT_ENROLL_TIMEOUT_SEC));
++    }
++
++    public void remove(IBinder token, int fingerId, IFingerprintServiceReceiver receiver) {
++        checkPermission(MANAGE_FINGERPRINT);
++        start(new Client(token, receiver, OP_REMOVE, fingerId));
++    }
++
++    public void cancel(IBinder token) {
++        checkPermission(USE_FINGERPRINT);
++        mHandler.obtainMessage(MSG_CANCEL, token).sendToTarget();
++    }
++
++    public long getLockoutRemaining() {
++        checkPermission(USE_FINGERPRINT);
++        return lockoutRemaining();
++    }
++
++    private void start(Client client) {
++        if (client.token == null || client.receiver == null) {
++            throw new IllegalArgumentException("token and receiver needed");
++        }
++        mHandler.obtainMessage(MSG_START, client).sendToTarget();
++    }
++
++    @Override
++    protected void dump(FileDescriptor fd, PrintWriter pw, String[] args) {
++        if (mContext.checkCallingOrSelfPermission(android.Manifest.permission.DUMP)
++                != PackageManager.PERMISSION_GRANTED) {
++            pw.println("Permission Denial: can't dump FingerprintService from pid="
++                    + Binder.getCallingPid() + ", uid=" + Binder.getCallingUid());
++            return;
++        }
++        synchronized (this) {
++            pw.println("Fingerprint service:");
++            pw.println("  hardware: " + mHardwareDetected);
++            pw.println("  enrolled: " + mEnrolled);
++            pw.println("  names: " + mNames);
++        }
++        pw.println("  lockout remaining ms: " + lockoutRemaining());
++    }
++}
+diff --git a/services/java/com/android/server/SystemServer.java b/services/java/com/android/server/SystemServer.java
+index c13a3e2703..b2e80eeff7 100644
+--- a/services/java/com/android/server/SystemServer.java
++++ b/services/java/com/android/server/SystemServer.java
+@@ -37,6 +37,7 @@ import android.os.Looper;
+ import android.os.RemoteException;
+ import android.os.ServiceManager;
+ import android.os.StrictMode;
++import android.content.pm.PackageManager;
+ import android.os.SystemClock;
+ import android.os.SystemProperties;
+ import android.provider.Settings;
+@@ -561,6 +562,28 @@ class ServerThread extends Thread {
+                 reportWtf("starting UsbService", e);
+             }
+ 
++            if (context.getPackageManager().hasSystemFeature(
++                    PackageManager.FEATURE_CONSUMER_IR)) {
++                try {
++                    Slog.i(TAG, "Consumer IR Service");
++                    ServiceManager.addService(Context.CONSUMER_IR_SERVICE,
++                            new ConsumerIrService(context));
++                } catch (Throwable e) {
++                    Slog.e(TAG, "Failure starting ConsumerIrService", e);
++                }
++            }
++
++            if (context.getPackageManager().hasSystemFeature(
++                    PackageManager.FEATURE_FINGERPRINT)) {
++                try {
++                    Slog.i(TAG, "Fingerprint Service");
++                    ServiceManager.addService(Context.FINGERPRINT_SERVICE,
++                            new FingerprintService(context));
++                } catch (Throwable e) {
++                    Slog.e(TAG, "Failure starting FingerprintService", e);
++                }
++            }
++
+             try {
+                 Slog.i(TAG, "UI Mode Manager Service");
+                 // Listen for UI mode changes
+diff --git a/services/jni/Android.mk b/services/jni/Android.mk
+index 6ca43d7ebb..e1e4468368 100644
+--- a/services/jni/Android.mk
++++ b/services/jni/Android.mk
+@@ -11,6 +11,8 @@ LOCAL_SRC_FILES:= \
+     com_android_server_PowerManagerService.cpp \
+     com_android_server_SystemServer.cpp \
+     com_android_server_UsbDeviceManager.cpp \
++    com_android_server_FingerprintService.cpp \
++    com_android_server_ConsumerIrService.cpp \
+     com_android_server_UsbHostManager.cpp \
+     com_android_server_VibratorService.cpp \
+     com_android_server_location_GpsLocationProvider.cpp \
+diff --git a/services/jni/com_android_server_ConsumerIrService.cpp b/services/jni/com_android_server_ConsumerIrService.cpp
+new file mode 100644
+index 0000000000..94d22ed8be
+--- /dev/null
++++ b/services/jni/com_android_server_ConsumerIrService.cpp
+@@ -0,0 +1,115 @@
++/*
++ * Copyright (C) 2013 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#define LOG_TAG "ConsumerIrService"
++
++#include "jni.h"
++#include "JNIHelp.h"
++#include "android_runtime/AndroidRuntime.h"
++
++#include <stdlib.h>
++#include <utils/misc.h>
++#include <utils/Log.h>
++#include <hardware/hardware.h>
++#include <hardware/consumerir.h>
++
++namespace android {
++
++/* 32-bit userspace: the device pointer fits a Java int on GB. */
++static jint halOpen(JNIEnv *env, jobject obj) {
++    hw_module_t const* module;
++    consumerir_device_t *dev;
++    int err;
++
++    err = hw_get_module(CONSUMERIR_HARDWARE_MODULE_ID, &module);
++    if (err != 0) {
++        LOGE("Can't open consumer IR HW Module, error: %d", err);
++        return 0;
++    }
++
++    err = module->methods->open(module, CONSUMERIR_TRANSMITTER,
++            (hw_device_t **) &dev);
++    if (err < 0) {
++        LOGE("Can't open consumer IR transmitter, error: %d", err);
++        return 0;
++    }
++
++    return reinterpret_cast<jint>(dev);
++}
++
++static jint halTransmit(JNIEnv *env, jobject obj, jint halObject,
++   jint carrierFrequency, jintArray pattern) {
++    int ret;
++
++    consumerir_device_t *dev = reinterpret_cast<consumerir_device_t*>(halObject);
++    jint *patternElements = env->GetIntArrayElements(pattern, NULL);
++    jsize patternLength = env->GetArrayLength(pattern);
++
++    ret = dev->transmit(dev, carrierFrequency, (int*) patternElements,
++            patternLength);
++
++    env->ReleaseIntArrayElements(pattern, patternElements, 0);
++    return ret;
++}
++
++static jintArray halGetCarrierFrequencies(JNIEnv *env, jobject obj,
++    jint halObject) {
++    consumerir_device_t *dev = reinterpret_cast<consumerir_device_t*>(halObject);
++    consumerir_freq_range_t *ranges;
++    int len;
++
++    len = dev->get_num_carrier_freqs(dev);
++    if (len <= 0)
++        return NULL;
++
++    ranges = new consumerir_freq_range_t[len];
++
++    len = dev->get_carrier_freqs(dev, len, ranges);
++    if (len <= 0) {
++        delete[] ranges;
++        return NULL;
++    }
++
++    int i;
++    jintArray arr = env->NewIntArray(len * 2);
++    if (arr == NULL) {
++        delete[] ranges;
++        return NULL;
++    }
++    jint *arrElements = env->GetIntArrayElements(arr, NULL);
++    for (i = 0; i < len; i++) {
++        arrElements[i * 2] = ranges[i].min;
++        arrElements[i * 2 + 1] = ranges[i].max;
++    }
++
++    env->ReleaseIntArrayElements(arr, arrElements, 0);
++    delete[] ranges;
++    return arr;
++}
++
++static JNINativeMethod method_table[] = {
++    { "halOpen", "()I", (void *)halOpen },
++    { "halTransmit", "(II[I)I", (void *)halTransmit },
++    { "halGetCarrierFrequencies", "(I)[I", (void *)halGetCarrierFrequencies},
++};
++
++int register_android_server_ConsumerIrService(JNIEnv *env) {
++    return jniRegisterNativeMethods(env, "com/android/server/ConsumerIrService",
++            method_table, NELEM(method_table));
++}
++
++};
+diff --git a/services/jni/com_android_server_FingerprintService.cpp b/services/jni/com_android_server_FingerprintService.cpp
+new file mode 100644
+index 0000000000..e322c1c62b
+--- /dev/null
++++ b/services/jni/com_android_server_FingerprintService.cpp
+@@ -0,0 +1,204 @@
++/*
++ * Copyright (C) 2014 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++/*
++ * Hosts the fingerprint HAL (fingerprint_device_t 2.1) in system_server, as
++ * the first Android 6.0 previews did before fingerprintd. Every HAL message
++ * is handed to FingerprintService.onHalMessage(), which only queues it: the
++ * HAL sends messages with its own locks held, so Java must not call back into
++ * the HAL from there.
++ */
++
++#define LOG_TAG "FingerprintService-JNI"
++
++#include "JNIHelp.h"
++#include "jni.h"
++
++#include <android_runtime/AndroidRuntime.h>
++#include <utils/Log.h>
++
++#include <arpa/inet.h>
++#include <string.h>
++
++#include <hardware/hardware.h>
++#include <hardware/fingerprint.h>
++
++namespace android {
++
++static struct {
++    jobject service;          // global ref to the FingerprintService
++    jmethodID onHalMessage;   // void onHalMessage(int type, int arg1, int arg2)
++} gFp;
++
++static JavaVM* gVm;
++static fingerprint_device_t* gDevice;
++
++static void deliver(int type, int arg1, int arg2) {
++    JNIEnv* env = NULL;
++    bool attached = false;
++
++    if (gVm->GetEnv((void**)&env, JNI_VERSION_1_4) != JNI_OK) {
++        // A HAL thread: attach for this message only, as many of them exit
++        // right after (an attached thread must not end).
++        JavaVMAttachArgs args = { JNI_VERSION_1_4, "FingerprintHAL", NULL };
++        if (gVm->AttachCurrentThread(&env, &args) != JNI_OK) {
++            LOGE("Cannot attach HAL thread, dropping message %d", type);
++            return;
++        }
++        attached = true;
++    }
++    env->CallVoidMethod(gFp.service, gFp.onHalMessage, type, arg1, arg2);
++    if (env->ExceptionCheck()) {
++        LOGE("Exception in onHalMessage");
++        env->ExceptionDescribe();
++        env->ExceptionClear();
++    }
++    if (attached) {
++        gVm->DetachCurrentThread();
++    }
++}
++
++static void hal_notify(const fingerprint_msg_t* msg) {
++    switch (msg->type) {
++    case FINGERPRINT_ERROR:
++        deliver(msg->type, msg->data.error, 0);
++        break;
++    case FINGERPRINT_ACQUIRED:
++        deliver(msg->type, msg->data.acquired.acquired_info, 0);
++        break;
++    case FINGERPRINT_TEMPLATE_ENROLLING:
++        deliver(msg->type, msg->data.enroll.finger.fid,
++                msg->data.enroll.samples_remaining);
++        break;
++    case FINGERPRINT_TEMPLATE_REMOVED:
++        deliver(msg->type, msg->data.removed.finger.fid,
++                msg->data.removed.remaining_templates);
++        break;
++    case FINGERPRINT_AUTHENTICATED:
++        deliver(msg->type, msg->data.authenticated.finger.fid, 0);
++        break;
++    case FINGERPRINT_TEMPLATE_ENUMERATING:
++        deliver(msg->type, msg->data.enumerated.finger.fid,
++                msg->data.enumerated.remaining_templates);
++        break;
++    default:
++        LOGW("Unknown HAL message type %d", msg->type);
++    }
++}
++
++static jboolean nativeOpen(JNIEnv* env, jobject thiz, jstring path) {
++    const hw_module_t* module;
++
++    if (gDevice != NULL) {
++        return JNI_TRUE;
++    }
++    if (hw_get_module(FINGERPRINT_HARDWARE_MODULE_ID, &module) != 0) {
++        LOGI("No fingerprint HAL");
++        return JNI_FALSE;
++    }
++    // version_major holds the module API version on pre-JB headers.
++    if (module->version_major < FINGERPRINT_MODULE_API_VERSION_2_1) {
++        LOGE("Fingerprint HAL API 0x%x is too old (need 2.1)", module->version_major);
++        return JNI_FALSE;
++    }
++    if (module->methods->open(module, NULL, (hw_device_t**)&gDevice) != 0 || gDevice == NULL) {
++        LOGE("Cannot open the fingerprint HAL");
++        gDevice = NULL;
++        return JNI_FALSE;
++    }
++
++    gFp.service = env->NewGlobalRef(thiz);
++    if (gDevice->set_notify(gDevice, hal_notify) != 0) {
++        LOGE("Fingerprint HAL rejected the notify callback");
++        gDevice->common.close(&gDevice->common);
++        gDevice = NULL;
++        return JNI_FALSE;
++    }
++
++    const char* cpath = env->GetStringUTFChars(path, NULL);
++    int ret = gDevice->set_active_group(gDevice, 0, cpath);
++    env->ReleaseStringUTFChars(path, cpath);
++    if (ret != 0) {
++        LOGW("set_active_group failed: %d", ret);
++    }
++    LOGI("Opened %s", module->name);
++    return JNI_TRUE;
++}
++
++static jint nativeEnroll(JNIEnv* env, jobject thiz, jlong userId, jint timeoutSec) {
++    if (gDevice == NULL) {
++        return -ENODEV;
++    }
++    // No gatekeeper before 6.0: the framework confirms the lock screen
++    // credential and vouches for it with a password token for this challenge.
++    hw_auth_token_t hat;
++    memset(&hat, 0, sizeof(hat));
++    hat.version = HW_AUTH_TOKEN_VERSION;
++    hat.challenge = gDevice->pre_enroll(gDevice);
++    hat.user_id = (uint64_t)userId;
++    hat.authenticator_type = htonl(HW_AUTH_PASSWORD);
++    int ret = gDevice->enroll(gDevice, &hat, 0, timeoutSec);
++    return ret;
++}
++
++static jint nativePostEnroll(JNIEnv* env, jobject thiz) {
++    return gDevice != NULL ? gDevice->post_enroll(gDevice) : -ENODEV;
++}
++
++static jint nativeAuthenticate(JNIEnv* env, jobject thiz, jlong opId) {
++    return gDevice != NULL ? gDevice->authenticate(gDevice, (uint64_t)opId, 0) : -ENODEV;
++}
++
++static jint nativeCancel(JNIEnv* env, jobject thiz) {
++    return gDevice != NULL ? gDevice->cancel(gDevice) : -ENODEV;
++}
++
++static jint nativeRemove(JNIEnv* env, jobject thiz, jint fingerId) {
++    return gDevice != NULL ? gDevice->remove(gDevice, 0, fingerId) : -ENODEV;
++}
++
++static jint nativeEnumerate(JNIEnv* env, jobject thiz) {
++    return gDevice != NULL ? gDevice->enumerate(gDevice) : -ENODEV;
++}
++
++static JNINativeMethod sMethods[] = {
++    { "nativeOpen", "(Ljava/lang/String;)Z", (void*)nativeOpen },
++    { "nativeEnroll", "(JI)I", (void*)nativeEnroll },
++    { "nativePostEnroll", "()I", (void*)nativePostEnroll },
++    { "nativeAuthenticate", "(J)I", (void*)nativeAuthenticate },
++    { "nativeCancel", "()I", (void*)nativeCancel },
++    { "nativeRemove", "(I)I", (void*)nativeRemove },
++    { "nativeEnumerate", "()I", (void*)nativeEnumerate },
++};
++
++int register_android_server_FingerprintService(JNIEnv* env) {
++    jclass clazz = env->FindClass("com/android/server/FingerprintService");
++    if (clazz == NULL) {
++        LOGE("Can't find com/android/server/FingerprintService");
++        return -1;
++    }
++    gFp.onHalMessage = env->GetMethodID(clazz, "onHalMessage", "(III)V");
++    if (gFp.onHalMessage == NULL) {
++        LOGE("Can't find FingerprintService.onHalMessage");
++        return -1;
++    }
++    env->GetJavaVM(&gVm);
++    return jniRegisterNativeMethods(env, "com/android/server/FingerprintService",
++            sMethods, NELEM(sMethods));
++}
++
++} // namespace android
+diff --git a/services/jni/onload.cpp b/services/jni/onload.cpp
+index 4178039fa5..7e6ca5443b 100644
+--- a/services/jni/onload.cpp
++++ b/services/jni/onload.cpp
+@@ -32,6 +32,8 @@ int register_android_server_UsbHostManager(JNIEnv* env);
+ int register_android_server_VibratorService(JNIEnv* env);
+ int register_android_server_SystemServer(JNIEnv* env);
+ int register_android_server_location_GpsLocationProvider(JNIEnv* env);
++int register_android_server_FingerprintService(JNIEnv* env);
++int register_android_server_ConsumerIrService(JNIEnv* env);
+ int register_android_server_connectivity_Vpn(JNIEnv* env);
+ };
+ 
+@@ -60,6 +62,8 @@ extern "C" jint JNI_OnLoad(JavaVM* vm, void* reserved)
+     register_android_server_VibratorService(env);
+     register_android_server_SystemServer(env);
+     register_android_server_location_GpsLocationProvider(env);
++    register_android_server_FingerprintService(env);
++    register_android_server_ConsumerIrService(env);
+     register_android_server_connectivity_Vpn(env);
+ 
+     return JNI_VERSION_1_4;

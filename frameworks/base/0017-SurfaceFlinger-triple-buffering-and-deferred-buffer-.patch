@@ -1,0 +1,218 @@
+From 5f65a120ddb566261540a6243091c874e71305ef Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 22:50:06 +0100
+Subject: [PATCH 17/17] SurfaceFlinger: triple buffering and deferred buffer
+ release for HWC overlays
+
+Layers on hardware composer overlays are scanned out directly, so the
+buffer a layer replaced must not go back to the producer before the next
+frame was posted (the composer waits for it to be latched). SurfaceTexture
+gets setDeferRelease()/releasePendingBuffer(), SurfaceFlinger releases
+after postFramebuffer(), and layers get 3 buffers like KitKat. Fixes
+tearing when scrolling and glitches in GL games.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I9916f18c00b1e7d46bda00fbad355996fad428e4
+---
+ include/gui/SurfaceTexture.h               | 12 ++++++
+ libs/gui/SurfaceTexture.cpp                | 47 +++++++++++++++++++++-
+ services/surfaceflinger/Layer.cpp          | 12 +++++-
+ services/surfaceflinger/Layer.h            |  1 +
+ services/surfaceflinger/LayerBase.h        |  2 +
+ services/surfaceflinger/SurfaceFlinger.cpp |  7 ++++
+ 6 files changed, 79 insertions(+), 2 deletions(-)
+
+diff --git a/include/gui/SurfaceTexture.h b/include/gui/SurfaceTexture.h
+index 36c5b72d1e..faf5704300 100644
+--- a/include/gui/SurfaceTexture.h
++++ b/include/gui/SurfaceTexture.h
+@@ -143,6 +143,13 @@ public:
+     // target texture belongs is bound to the calling thread.
+     status_t updateTexImage(bool isComposition = false);
+ 
++    // With deferred release (SurfaceFlinger layers on hardware overlays), the
++    // buffer replaced by updateTexImage() stays unavailable to the producer
++    // until releasePendingBuffer(): the display may still scan it out until
++    // the composer has latched the new frame.
++    void setDeferRelease(bool defer);
++    void releasePendingBuffer();
++
+     // setBufferCountServer set the buffer count. If the client has requested
+     // a buffer count using setBufferCount, the server-buffer count will
+     // take effect once the client sets the count back to zero.
+@@ -244,6 +251,7 @@ protected:
+     // freeAllBuffersLocked frees the resources (both GraphicBuffer and
+     // EGLImage) for all slots.
+     void freeAllBuffersLocked();
++    void releasePendingBufferLocked();
+ 
+     // freeAllBuffersExceptHeadLocked frees the resources (both GraphicBuffer
+     // and EGLImage) for all slots except the head of mQueue
+@@ -407,6 +415,10 @@ private:
+     // reset mCurrentTexture to INVALID_BUFFER_SLOT.
+     int mCurrentTexture;
+ 
++    // see setDeferRelease()
++    bool mDeferRelease;
++    int mPendingRelease;
++
+     // mCurrentTextureBuf is the graphic buffer of the current texture. It's
+     // possible that this buffer is not associated with any buffer slot, so we
+     // must track it separately in order to support the getCurrentBuffer method.
+diff --git a/libs/gui/SurfaceTexture.cpp b/libs/gui/SurfaceTexture.cpp
+index 6573df7034..9226946ed1 100644
+--- a/libs/gui/SurfaceTexture.cpp
++++ b/libs/gui/SurfaceTexture.cpp
+@@ -127,6 +127,8 @@ SurfaceTexture::SurfaceTexture(GLuint tex, bool allowSynchronousMode,
+     mClientBufferCount(0),
+     mServerBufferCount(MIN_ASYNC_BUFFER_SLOTS),
+     mCurrentTexture(INVALID_BUFFER_SLOT),
++    mDeferRelease(false),
++    mPendingRelease(INVALID_BUFFER_SLOT),
+     mCurrentTransform(0),
+     mCurrentTimestamp(0),
+     mNextTransform(0),
+@@ -941,7 +943,13 @@ status_t SurfaceTexture::updateTexImage(bool isComposition) {
+             // state. If it has already been given to the client
+             // (synchronous mode), then it stays in DEQUEUED state.
+             if (mSlots[mCurrentTexture].mBufferState == BufferSlot::QUEUED) {
+-                mSlots[mCurrentTexture].mBufferState = BufferSlot::FREE;
++                if (mDeferRelease) {
++                    // still on screen until the next composition is posted
++                    releasePendingBufferLocked();
++                    mPendingRelease = mCurrentTexture;
++                } else {
++                    mSlots[mCurrentTexture].mBufferState = BufferSlot::FREE;
++                }
+             }
+         }
+ 
+@@ -1109,10 +1117,46 @@ void SurfaceTexture::freeBufferLocked(int i) {
+     }
+ }
+ 
++void SurfaceTexture::setDeferRelease(bool defer) {
++    Mutex::Autolock lock(mMutex);
++    mDeferRelease = defer;
++    if (!defer) {
++        releasePendingBufferLocked();
++    }
++}
++
++void SurfaceTexture::releasePendingBuffer() {
++    Mutex::Autolock lock(mMutex);
++    releasePendingBufferLocked();
++}
++
++void SurfaceTexture::releasePendingBufferLocked() {
++    const int slot = mPendingRelease;
++    mPendingRelease = INVALID_BUFFER_SLOT;
++    if (slot == INVALID_BUFFER_SLOT || slot == mCurrentTexture) {
++        return;
++    }
++    if (mSlots[slot].mBufferState == BufferSlot::QUEUED) {
++        // not in the FIFO again: queued slots there are never pending
++        bool inQueue = false;
++        for (Fifo::const_iterator it = mQueue.begin(); it != mQueue.end(); ++it) {
++            if (*it == slot) {
++                inQueue = true;
++                break;
++            }
++        }
++        if (!inQueue) {
++            mSlots[slot].mBufferState = BufferSlot::FREE;
++            mDequeueCondition.signal();
++        }
++    }
++}
++
+ void SurfaceTexture::freeAllBuffersLocked() {
+     LOGW_IF(!mQueue.isEmpty(),
+             "freeAllBuffersLocked called but mQueue is not empty");
+     mCurrentTexture = INVALID_BUFFER_SLOT;
++    mPendingRelease = INVALID_BUFFER_SLOT;
+     for (int i = 0; i < NUM_BUFFER_SLOTS; i++) {
+         freeBufferLocked(i);
+     }
+@@ -1124,6 +1168,7 @@ void SurfaceTexture::freeAllBuffersLocked() {
+ void SurfaceTexture::freeAllBuffersExceptHeadLocked() {
+     LOGW_IF(!mQueue.isEmpty(),
+             "freeAllBuffersExceptCurrentLocked called but mQueue is not empty");
++    mPendingRelease = INVALID_BUFFER_SLOT;
+     int head = -1;
+     if (!mQueue.empty()) {
+         Fifo::iterator front(mQueue.begin());
+diff --git a/services/surfaceflinger/Layer.cpp b/services/surfaceflinger/Layer.cpp
+index a621f1b4c9..86cfc79534 100644
+--- a/services/surfaceflinger/Layer.cpp
++++ b/services/surfaceflinger/Layer.cpp
+@@ -96,8 +96,13 @@ void Layer::onFirstRef()
+ #ifdef QCOM_HARDWARE
+     mSurfaceTexture->setBufferCountServer(BUFFER_COUNT_SERVER);
+ #else
+-    mSurfaceTexture->setBufferCountServer(2);
++    // Triple buffered: with deferred release (below) one buffer is on
++    // screen, one waits for the next composition and one is drawn into.
++    mSurfaceTexture->setBufferCountServer(3);
+ #endif
++    // Hardware composer overlays scan the buffer out directly: keep the
++    // replaced buffer until the next frame is posted (postFramebuffer).
++    mSurfaceTexture->setDeferRelease(true);
+ }
+ 
+ Layer::~Layer()
+@@ -113,6 +118,11 @@ void Layer::onFrameQueued() {
+ 
+ // called with SurfaceFlinger::mStateLock as soon as the layer is entered
+ // in the purgatory list
++void Layer::onPostComposition()
++{
++    mSurfaceTexture->releasePendingBuffer();
++}
++
+ void Layer::onRemoved()
+ {
+     mSurfaceTexture->abandon();
+diff --git a/services/surfaceflinger/Layer.h b/services/surfaceflinger/Layer.h
+index 3347c85114..7f52c3a00c 100644
+--- a/services/surfaceflinger/Layer.h
++++ b/services/surfaceflinger/Layer.h
+@@ -75,6 +75,7 @@ public:
+     virtual void setIsUpdating(bool isUpdating);
+ #endif
+     virtual void onRemoved();
++    virtual void onPostComposition();
+     virtual sp<Layer> getLayer() const { return const_cast<Layer*>(this); }
+     virtual void setName(const String8& name);
+ 
+diff --git a/services/surfaceflinger/LayerBase.h b/services/surfaceflinger/LayerBase.h
+index d43e8883c5..002aa9e1e7 100644
+--- a/services/surfaceflinger/LayerBase.h
++++ b/services/surfaceflinger/LayerBase.h
+@@ -208,6 +208,8 @@ public:
+     /** called with the state lock when the surface is removed from the
+      *  current list */
+     virtual void onRemoved() { };
++    /** called after the frame was posted (the composer latched it) */
++    virtual void onPostComposition() { }
+ 
+ #ifdef QCOM_HARDWARE
+     /** Called from surfaceFlinger to update the layer */
+diff --git a/services/surfaceflinger/SurfaceFlinger.cpp b/services/surfaceflinger/SurfaceFlinger.cpp
+index ccf3c8a887..12278d0e65 100644
+--- a/services/surfaceflinger/SurfaceFlinger.cpp
++++ b/services/surfaceflinger/SurfaceFlinger.cpp
+@@ -512,6 +512,13 @@ void SurfaceFlinger::postFramebuffer()
+ #endif
+     hw.flip(mSwapRegion);
+     mLastSwapBufferTime = systemTime() - now;
++
++    // the composer waited for this frame to be latched: buffers the layers
++    // replaced are no longer scanned out
++    const LayerVector& layers(mDrawingState.layersSortedByZ);
++    for (size_t i = 0; i < layers.size(); i++) {
++        layers[i]->onPostComposition();
++    }
+     mDebugInSwapBuffers = 0;
+     mSwapRegion.clear();
+ }

@@ -1,0 +1,53 @@
+From 1efee80ee90c0178491c2ce5e586b013ab3cf330 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 22:00:40 +0100
+Subject: [PATCH] libwebcore: OpenSSL 3.5 for the Chromium network stack
+
+Link libcrypto3/libssl3 and put external/openssl3/include first: the
+"external/" include path would otherwise resolve <openssl/*.h> to the
+OpenSSL 1.0 sources in external/openssl.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I84f43ca98d25c2e038e70a16b6ce5b96cdd91603
+---
+ Android.mk               | 5 ++++-
+ Source/WebKit/Android.mk | 2 +-
+ 2 files changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/Android.mk b/Android.mk
+index 68a245b29..ea65508e9 100644
+--- a/Android.mk
++++ b/Android.mk
+@@ -144,7 +144,10 @@ WEBCORE_INTERMEDIATES_PATH := $(base_intermediates)/Source/WebCore
+ #
+ # Note that JavasCriptCore/ must be included after WebCore/, so that we pick up
+ # the right config.h.
++# OpenSSL 3 (external/openssl3) first: "external/" below would otherwise
++# resolve <openssl/*.h> to the OpenSSL 1.0 sources in external/openssl.
+ LOCAL_C_INCLUDES := \
++	external/openssl3/include \
+ 	$(JNI_H_INCLUDE) \
+ 	$(WEBKIT_PATH)/android/icu \
+ 	external/ \
+@@ -435,7 +438,7 @@ endif
+ endif
+ 
+ ifeq ($(HTTP_STACK),chrome)
+-LOCAL_SHARED_LIBRARIES += libcrypto libssl libz libchromium_net
++LOCAL_SHARED_LIBRARIES += libcrypto3 libssl3 libz libchromium_net
+ endif # HTTP_STACK == chrome
+ 
+ ifeq ($(ENABLE_AUTOFILL),true)
+diff --git a/Source/WebKit/Android.mk b/Source/WebKit/Android.mk
+index bbe212c9d..a876a264c 100644
+--- a/Source/WebKit/Android.mk
++++ b/Source/WebKit/Android.mk
+@@ -122,7 +122,7 @@ LOCAL_SRC_FILES += \
+ 	android/wds/DebugServer.cpp
+ 
+ LOCAL_C_INCLUDES += \
+-	external/openssl/include \
++	external/openssl3/include \
+ 	libcore/include
+ 
+ # Needed for autofill.

@@ -1,7 +1,7 @@
 From 8b12effdfe08deaca1bfa2d844905974eb618a5e Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 12:59:11 +0100
-Subject: [PATCH 06/15] chagalllteRIL: signal strength as int[];
+Subject: [PATCH 06/17] chagalllteRIL: signal strength as int[];
  ImageWallpaper: GL only with GLES2
 
 ICS ServiceStateTrackers cast the signal strength result to int[]; the

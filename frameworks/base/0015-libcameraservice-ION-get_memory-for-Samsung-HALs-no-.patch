@@ -1,7 +1,7 @@
 From 5a0a5f65630f9d2d1ddd012d71b181ebcae6abbd Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 16:18:54 +0100
-Subject: [PATCH 15/15] libcameraservice: ION get_memory for Samsung HALs, no
+Subject: [PATCH 15/17] libcameraservice: ION get_memory for Samsung HALs, no
  focus deadlock
 
 BOARD_CAMERA_ION_HEAP_FD: Samsung KitKat HALs queue get_memory buffers to

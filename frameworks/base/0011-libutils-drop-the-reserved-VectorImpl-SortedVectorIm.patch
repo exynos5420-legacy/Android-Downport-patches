@@ -1,7 +1,7 @@
 From b516ab2877dc4bdaf47cb4e69170c67bba21c0c8 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 14:49:09 +0100
-Subject: [PATCH 11/15] libutils: drop the reserved VectorImpl/SortedVectorImpl
+Subject: [PATCH 11/17] libutils: drop the reserved VectorImpl/SortedVectorImpl
  virtuals
 
 KitKat removed the eight reserved virtuals of VectorImpl and of

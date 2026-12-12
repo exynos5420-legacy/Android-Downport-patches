@@ -1,7 +1,7 @@
 From e882ae8e708e7c8aa0bda36c9f286e1bf25bfae7 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:59:05 +0100
-Subject: [PATCH 2/2] net: use OpenSSL 1.0.1's SSL_CIPHER_get_id
+Subject: [PATCH 2/3] net: use OpenSSL 1.0.1's SSL_CIPHER_get_id
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7

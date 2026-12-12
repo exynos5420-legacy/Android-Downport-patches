@@ -1,7 +1,7 @@
 From 117cca535eb2d9eb00167ec5cb680e90bcdd3f07 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:05:54 +0100
-Subject: [PATCH 2/2] camera: add preview_stream_ops.set_timestamp (from JB)
+Subject: [PATCH 2/4] camera: add preview_stream_ops.set_timestamp (from JB)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7

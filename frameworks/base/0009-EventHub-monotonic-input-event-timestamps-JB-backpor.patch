@@ -1,7 +1,7 @@
 From d633f1ac9cd35b0ee74461cafa673bba3793cdc0 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 13:50:44 +0100
-Subject: [PATCH 09/15] EventHub: monotonic input event timestamps (JB
+Subject: [PATCH 09/17] EventHub: monotonic input event timestamps (JB
  backport)
 
 The 3.4 kernel stamps evdev events with CLOCK_REALTIME unless asked for

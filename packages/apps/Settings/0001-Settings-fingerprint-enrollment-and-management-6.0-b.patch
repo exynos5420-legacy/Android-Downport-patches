@@ -1,0 +1,608 @@
+From 082ecccd9163840783362e75f0badf83e948382f Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 21:34:56 +0100
+Subject: [PATCH] Settings: fingerprint enrollment and management (6.0
+ backport)
+
+Entry in the lock screen security settings, after the credential is
+confirmed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I8d294c36af0c1025acf6431210e7d321ba8f76da
+---
+ AndroidManifest.xml                           |  13 ++
+ res/layout/fingerprint_enroll.xml             |  58 ++++++
+ res/values/strings.xml                        |  25 +++
+ .../settings/cyanogenmod/ScreenSecurity.java  |  62 +++++-
+ .../fingerprint/FingerprintEnroll.java        | 165 ++++++++++++++++
+ .../fingerprint/FingerprintSettings.java      | 176 ++++++++++++++++++
+ 6 files changed, 498 insertions(+), 1 deletion(-)
+ create mode 100644 res/layout/fingerprint_enroll.xml
+ create mode 100644 src/com/android/settings/fingerprint/FingerprintEnroll.java
+ create mode 100644 src/com/android/settings/fingerprint/FingerprintSettings.java
+
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index 3a835c1c..5e03d6fd 100644
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -12,6 +12,8 @@
+     <uses-permission android:name="android.permission.CHANGE_CONFIGURATION" />
+     <uses-permission android:name="android.permission.MOUNT_UNMOUNT_FILESYSTEMS" />
+     <uses-permission android:name="android.permission.VIBRATE" />
++    <uses-permission android:name="android.permission.USE_FINGERPRINT" />
++    <uses-permission android:name="android.permission.MANAGE_FINGERPRINT" />
+     <uses-permission android:name="android.permission.BLUETOOTH" />
+     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
+     <uses-permission android:name="android.permission.NFC" />
+@@ -1475,5 +1477,16 @@
+             </intent-filter>
+         </receiver>
+ 
++        <!-- Fingerprint (Android 6.0 backport); started from the lock screen
++             security settings after the credential is confirmed -->
++        <activity android:name=".fingerprint.FingerprintSettings"
++                android:label="@string/fingerprint_settings_title"
++                android:exported="false" />
++
++        <activity android:name=".fingerprint.FingerprintEnroll"
++                android:label="@string/fingerprint_enroll_title"
++                android:exported="false"
++                android:screenOrientation="nosensor" />
++
+     </application>
+ </manifest>
+diff --git a/res/layout/fingerprint_enroll.xml b/res/layout/fingerprint_enroll.xml
+new file mode 100644
+index 00000000..956af04a
+--- /dev/null
++++ b/res/layout/fingerprint_enroll.xml
+@@ -0,0 +1,58 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The chagalllte legacy port
++
++     Licensed under the Apache License, Version 2.0 (the "License");
++     you may not use this file except in compliance with the License.
++     You may obtain a copy of the License at
++
++          http://www.apache.org/licenses/LICENSE-2.0
++
++     Unless required by applicable law or agreed to in writing, software
++     distributed under the License is distributed on an "AS IS" BASIS,
++     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++     See the License for the specific language governing permissions and
++     limitations under the License.
++-->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    android:orientation="vertical"
++    android:padding="32dip">
++
++    <TextView android:id="@+id/fingerprint_enroll_title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:textAppearance="?android:attr/textAppearanceLarge"
++        android:paddingBottom="16dip" />
++
++    <TextView android:id="@+id/fingerprint_enroll_message"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:textAppearance="?android:attr/textAppearanceMedium"
++        android:paddingBottom="24dip" />
++
++    <ProgressBar android:id="@+id/fingerprint_enroll_progress"
++        style="?android:attr/progressBarStyleHorizontal"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:max="100" />
++
++    <TextView android:id="@+id/fingerprint_enroll_hint"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:textAppearance="?android:attr/textAppearanceMedium"
++        android:textColor="#ffff8800"
++        android:paddingTop="16dip" />
++
++    <View
++        android:layout_width="match_parent"
++        android:layout_height="0dip"
++        android:layout_weight="1" />
++
++    <Button android:id="@+id/fingerprint_enroll_button"
++        android:layout_width="wrap_content"
++        android:layout_height="wrap_content"
++        android:layout_gravity="right"
++        android:minWidth="150dip" />
++
++</LinearLayout>
+diff --git a/res/values/strings.xml b/res/values/strings.xml
+index 1dde2d97..95a72a0d 100644
+--- a/res/values/strings.xml
++++ b/res/values/strings.xml
+@@ -4506,4 +4506,29 @@ found in the list of installed apps.</string>
+     <string name="increasing_ring_interval_3seconds">3 seconds</string>
+     <string name="increasing_ring_interval_5seconds">5 seconds</string>
+     <string name="increasing_ring_interval_10seconds">10 seconds</string>
++
++    <!-- Fingerprint (Android 6.0 backport) -->
++    <string name="fingerprint_settings_title">Fingerprint</string>
++    <string name="fingerprint_settings_summary_none">Unlock with your fingerprint</string>
++    <string name="fingerprint_settings_summary_count"><xliff:g id="count">%d</xliff:g> fingerprint(s) set up</string>
++    <string name="fingerprint_settings_need_lock">To use your fingerprint, set up a pattern, PIN or password first. It is the backup way to unlock.</string>
++    <string name="fingerprint_confirm_header">Confirm your screen lock to manage fingerprints</string>
++    <string name="fingerprint_list_title">Fingerprints</string>
++    <string name="fingerprint_item_summary">Touch to rename or delete</string>
++    <string name="fingerprint_add_title">Add fingerprint</string>
++    <string name="fingerprint_add_max">You can add up to 5 fingerprints</string>
++    <string name="fingerprint_default_name">Finger <xliff:g id="fingerId">%d</xliff:g></string>
++    <string name="fingerprint_edit_title">Fingerprint name</string>
++    <string name="fingerprint_rename">Rename</string>
++    <string name="fingerprint_delete">Delete</string>
++    <string name="fingerprint_delete_title">Delete \'<xliff:g id="name">%s</xliff:g>\'?</string>
++    <string name="fingerprint_delete_message">You won\'t be able to use this fingerprint to unlock your tablet.</string>
++    <string name="fingerprint_enroll_title">Add fingerprint</string>
++    <string name="fingerprint_enroll_message">Swipe your finger down over the home key, from the first joint to the tip.</string>
++    <string name="fingerprint_enroll_again">Good. Swipe the same finger again.</string>
++    <string name="fingerprint_enroll_done_title">Fingerprint added</string>
++    <string name="fingerprint_enroll_done_message">\'<xliff:g id="name">%s</xliff:g>\' can now unlock the lock screen. You still need your pattern, PIN or password after a restart.</string>
++    <string name="fingerprint_enroll_done">Done</string>
++    <string name="fingerprint_enroll_failed_title">Couldn\'t add fingerprint</string>
++    <string name="fingerprint_enroll_retry">Try again</string>
+ </resources>
+diff --git a/src/com/android/settings/cyanogenmod/ScreenSecurity.java b/src/com/android/settings/cyanogenmod/ScreenSecurity.java
+index c8503911..b061d9f4 100644
+--- a/src/com/android/settings/cyanogenmod/ScreenSecurity.java
++++ b/src/com/android/settings/cyanogenmod/ScreenSecurity.java
+@@ -25,6 +25,7 @@ import android.app.admin.DevicePolicyManager;
+ import android.content.Context;
+ import android.content.DialogInterface;
+ import android.content.Intent;
++import android.hardware.fingerprint.FingerprintManager;
+ import android.os.Bundle;
+ import android.os.Vibrator;
+ import android.preference.CheckBoxPreference;
+@@ -62,6 +63,8 @@ public class ScreenSecurity extends SettingsPreferenceFragment implements
+     private static final String KEY_POWER_INSTANTLY_LOCKS = "power_button_instantly_locks";
+ 
+     private static final int SET_OR_CHANGE_LOCK_METHOD_REQUEST = 123;
++    private static final int CONFIRM_FOR_FINGERPRINT_REQUEST = 196;
++    private static final String KEY_FINGERPRINT_SETTINGS = "fingerprint_settings";
+ 
+     private static final int CONFIRM_EXISTING_FOR_BIOMETRIC_IMPROVE_REQUEST = 124;
+ 
+@@ -246,9 +249,59 @@ public class ScreenSecurity extends SettingsPreferenceFragment implements
+             mMenuUnlock.setEnabled(false);
+         }
+ 
++        addFingerprintPreference(root);
++
+         return root;
+     }
+ 
++    /** "Fingerprint" in the lock screen category, if there is a sensor. */
++    private void addFingerprintPreference(PreferenceScreen root) {
++        FingerprintManager fpm = (FingerprintManager)
++                getActivity().getSystemService(Context.FINGERPRINT_SERVICE);
++        if (fpm == null || !fpm.isHardwareDetected()) {
++            return;
++        }
++        PreferenceGroup cat = (PreferenceGroup) root.findPreference(KEY_SECURITY_CATEGORY);
++        if (cat == null) {
++            return;
++        }
++        Preference pref = new Preference(getActivity());
++        pref.setKey(KEY_FINGERPRINT_SETTINGS);
++        pref.setTitle(R.string.fingerprint_settings_title);
++        pref.setPersistent(false);
++        int count = fpm.getEnrolledFingerprints().length;
++        if (!mLockPatternUtils.isSecure()) {
++            pref.setSummary(R.string.fingerprint_settings_need_lock);
++        } else if (count > 0) {
++            pref.setSummary(getString(R.string.fingerprint_settings_summary_count, count));
++        } else {
++            pref.setSummary(R.string.fingerprint_settings_summary_none);
++        }
++        cat.addPreference(pref);
++    }
++
++    private void startFingerprintSettings() {
++        if (!mLockPatternUtils.isSecure()) {
++            // The pattern/PIN/password is the backup unlock: set one first.
++            startFragment(this, "com.android.settings.ChooseLockGeneric$ChooseLockGenericFragment",
++                    SET_OR_CHANGE_LOCK_METHOD_REQUEST, null);
++            return;
++        }
++        ChooseLockSettingsHelper helper = new ChooseLockSettingsHelper(getActivity(), this);
++        if (!helper.launchConfirmationActivity(CONFIRM_FOR_FINGERPRINT_REQUEST,
++                getText(R.string.fingerprint_confirm_header), null)) {
++            launchFingerprintSettings();
++        }
++    }
++
++    private void launchFingerprintSettings() {
++        Intent intent = new Intent(getActivity(),
++                com.android.settings.fingerprint.FingerprintSettings.class);
++        intent.putExtra(com.android.settings.fingerprint.FingerprintSettings.EXTRA_CONFIRMED,
++                true);
++        startActivity(intent);
++    }
++
+     @Override
+     public void onDestroy() {
+         super.onDestroy();
+@@ -392,7 +445,9 @@ public class ScreenSecurity extends SettingsPreferenceFragment implements
+         final String key = preference.getKey();
+ 
+         final LockPatternUtils lockPatternUtils = mChooseLockSettingsHelper.utils();
+-        if (KEY_UNLOCK_SET_OR_CHANGE.equals(key)) {
++        if (KEY_FINGERPRINT_SETTINGS.equals(key)) {
++            startFingerprintSettings();
++        } else if (KEY_UNLOCK_SET_OR_CHANGE.equals(key)) {
+             startFragment(this, "com.android.settings.ChooseLockGeneric$ChooseLockGenericFragment",
+                     SET_OR_CHANGE_LOCK_METHOD_REQUEST, null);
+         } else if (KEY_BIOMETRIC_WEAK_IMPROVE_MATCHING.equals(key)) {
+@@ -448,6 +503,11 @@ public class ScreenSecurity extends SettingsPreferenceFragment implements
+             startBiometricWeakImprove();
+             return;
+         }
++        if (requestCode == CONFIRM_FOR_FINGERPRINT_REQUEST &&
++                resultCode == Activity.RESULT_OK) {
++            launchFingerprintSettings();
++            return;
++        }
+         createPreferenceHierarchy();
+     }
+ 
+diff --git a/src/com/android/settings/fingerprint/FingerprintEnroll.java b/src/com/android/settings/fingerprint/FingerprintEnroll.java
+new file mode 100644
+index 00000000..eeadc719
+--- /dev/null
++++ b/src/com/android/settings/fingerprint/FingerprintEnroll.java
+@@ -0,0 +1,165 @@
++/*
++ * Copyright (C) 2015 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.fingerprint;
++
++import android.app.Activity;
++import android.content.Context;
++import android.hardware.fingerprint.FingerprintManager;
++import android.os.Bundle;
++import android.os.Vibrator;
++import android.view.View;
++import android.view.WindowManager;
++import android.widget.Button;
++import android.widget.ProgressBar;
++import android.widget.TextView;
++
++import com.android.settings.R;
++
++/**
++ * Enrolls one finger: the user swipes it over the home key until the sensor
++ * has enough samples. Only reachable from FingerprintSettings, i.e. after
++ * the lock screen credential was confirmed.
++ */
++public class FingerprintEnroll extends Activity {
++    private static final int ENROLL_TIMEOUT_SEC = 60;
++
++    private FingerprintManager mFpm;
++    private TextView mTitle;
++    private TextView mMessage;
++    private TextView mHint;
++    private ProgressBar mProgress;
++    private Button mButton;
++    private int mSteps = -1;
++    private boolean mDone;
++    private boolean mEnrolling;
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        mFpm = (FingerprintManager) getSystemService(Context.FINGERPRINT_SERVICE);
++        if (mFpm == null) {
++            finish();
++            return;
++        }
++        setContentView(R.layout.fingerprint_enroll);
++        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
++        mTitle = (TextView) findViewById(R.id.fingerprint_enroll_title);
++        mMessage = (TextView) findViewById(R.id.fingerprint_enroll_message);
++        mHint = (TextView) findViewById(R.id.fingerprint_enroll_hint);
++        mProgress = (ProgressBar) findViewById(R.id.fingerprint_enroll_progress);
++        mButton = (Button) findViewById(R.id.fingerprint_enroll_button);
++        mButton.setOnClickListener(new View.OnClickListener() {
++            public void onClick(View v) {
++                if (mDone || mEnrolling) {
++                    setResult(mDone ? RESULT_OK : RESULT_CANCELED);
++                    finish();
++                } else {
++                    startEnroll();
++                }
++            }
++        });
++    }
++
++    @Override
++    protected void onResume() {
++        super.onResume();
++        if (!mDone) {
++            startEnroll();
++        }
++    }
++
++    @Override
++    protected void onPause() {
++        super.onPause();
++        if (mEnrolling) {
++            mEnrolling = false;
++            mFpm.cancel();
++        }
++        if (!mDone) {
++            // Like 6.0: leaving the screen abandons the enrollment.
++            finish();
++        }
++    }
++
++    private void startEnroll() {
++        mSteps = -1;
++        mProgress.setMax(100);
++        mProgress.setProgress(0);
++        mTitle.setText(R.string.fingerprint_enroll_title);
++        mMessage.setText(R.string.fingerprint_enroll_message);
++        mHint.setText("");
++        mButton.setText(android.R.string.cancel);
++        mEnrolling = true;
++        mFpm.enroll(ENROLL_TIMEOUT_SEC, mCallback, null);
++    }
++
++    private void vibrate() {
++        Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
++        if (v != null) {
++            v.vibrate(40);
++        }
++    }
++
++    private final FingerprintManager.EnrollmentCallback mCallback =
++            new FingerprintManager.EnrollmentCallback() {
++        @Override
++        public void onEnrollmentProgress(int fingerId, int remaining) {
++            vibrate();
++            if (mSteps < 0) {
++                // The first sample tells how many the sensor wants.
++                mSteps = remaining + 1;
++            }
++            int done = mSteps - remaining;
++            mProgress.setProgress(mSteps > 0 ? done * 100 / mSteps : 100);
++            mHint.setText("");
++            if (remaining == 0) {
++                mEnrolling = false;
++                mDone = true;
++                mTitle.setText(R.string.fingerprint_enroll_done_title);
++                mMessage.setText(getString(R.string.fingerprint_enroll_done_message,
++                        nameOf(fingerId)));
++                mButton.setText(R.string.fingerprint_enroll_done);
++                setResult(RESULT_OK);
++            } else {
++                mMessage.setText(R.string.fingerprint_enroll_again);
++            }
++        }
++
++        @Override
++        public void onEnrollmentHelp(int helpMsgId, CharSequence helpString) {
++            mHint.setText(helpString);
++        }
++
++        @Override
++        public void onEnrollmentError(int errMsgId, CharSequence errString) {
++            mEnrolling = false;
++            if (errMsgId == FingerprintManager.FINGERPRINT_ERROR_CANCELED) {
++                return;
++            }
++            mTitle.setText(R.string.fingerprint_enroll_failed_title);
++            mMessage.setText(errString);
++            mHint.setText("");
++            mButton.setText(R.string.fingerprint_enroll_retry);
++        }
++    };
++
++    private String nameOf(int fingerId) {
++        String name = mFpm.getFingerprintName(fingerId);
++        return name != null ? name : getString(R.string.fingerprint_default_name, fingerId);
++    }
++}
+diff --git a/src/com/android/settings/fingerprint/FingerprintSettings.java b/src/com/android/settings/fingerprint/FingerprintSettings.java
+new file mode 100644
+index 00000000..c74041dc
+--- /dev/null
++++ b/src/com/android/settings/fingerprint/FingerprintSettings.java
+@@ -0,0 +1,176 @@
++/*
++ * Copyright (C) 2015 The Android Open Source Project
++ * Copyright (C) 2026 The chagalllte legacy port
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.settings.fingerprint;
++
++import android.app.AlertDialog;
++import android.content.Context;
++import android.content.DialogInterface;
++import android.content.Intent;
++import android.hardware.fingerprint.FingerprintManager;
++import android.os.Bundle;
++import android.preference.Preference;
++import android.preference.PreferenceActivity;
++import android.preference.PreferenceCategory;
++import android.preference.PreferenceScreen;
++import android.text.InputType;
++import android.widget.EditText;
++import android.widget.Toast;
++
++import com.android.settings.R;
++
++/**
++ * Lists the enrolled fingers and lets the user add, rename and delete them
++ * (Android 6.0 Fingerprint settings, backported). SecuritySettings confirms
++ * the lock screen credential before starting this.
++ */
++public class FingerprintSettings extends PreferenceActivity {
++    /** Set by the caller once the user confirmed the credential. */
++    public static final String EXTRA_CONFIRMED = "fingerprint_credential_confirmed";
++
++    private static final String KEY_ADD = "fingerprint_add";
++    private static final String KEY_FINGER_PREFIX = "fingerprint_item_";
++    private static final int MAX_FINGERS = 5;
++    private static final int ENROLL_REQUEST = 1;
++
++    private FingerprintManager mFpm;
++    private PreferenceCategory mList;
++
++    @Override
++    protected void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        mFpm = (FingerprintManager) getSystemService(Context.FINGERPRINT_SERVICE);
++        if (mFpm == null || !mFpm.isHardwareDetected()
++                || !getIntent().getBooleanExtra(EXTRA_CONFIRMED, false)) {
++            finish();
++            return;
++        }
++        PreferenceScreen root = getPreferenceManager().createPreferenceScreen(this);
++        mList = new PreferenceCategory(this);
++        mList.setTitle(R.string.fingerprint_list_title);
++        root.addPreference(mList);
++        setPreferenceScreen(root);
++    }
++
++    @Override
++    protected void onResume() {
++        super.onResume();
++        if (mList != null) {
++            refresh();
++        }
++    }
++
++    private void refresh() {
++        mList.removeAll();
++        int[] ids = mFpm.getEnrolledFingerprints();
++        for (int id : ids) {
++            Preference p = new Preference(this);
++            p.setKey(KEY_FINGER_PREFIX + id);
++            p.setTitle(nameOf(id));
++            p.setSummary(R.string.fingerprint_item_summary);
++            mList.addPreference(p);
++        }
++        Preference add = new Preference(this);
++        add.setKey(KEY_ADD);
++        add.setTitle(R.string.fingerprint_add_title);
++        if (ids.length >= MAX_FINGERS) {
++            add.setSummary(R.string.fingerprint_add_max);
++            add.setEnabled(false);
++        }
++        mList.addPreference(add);
++    }
++
++    private String nameOf(int fingerId) {
++        String name = mFpm.getFingerprintName(fingerId);
++        return name != null ? name : getString(R.string.fingerprint_default_name, fingerId);
++    }
++
++    @Override
++    public boolean onPreferenceTreeClick(PreferenceScreen screen, Preference pref) {
++        String key = pref.getKey();
++        if (KEY_ADD.equals(key)) {
++            startActivityForResult(new Intent(this, FingerprintEnroll.class), ENROLL_REQUEST);
++            return true;
++        }
++        if (key != null && key.startsWith(KEY_FINGER_PREFIX)) {
++            showFingerDialog(Integer.parseInt(key.substring(KEY_FINGER_PREFIX.length())));
++            return true;
++        }
++        return super.onPreferenceTreeClick(screen, pref);
++    }
++
++    @Override
++    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
++        super.onActivityResult(requestCode, resultCode, data);
++        refresh();
++    }
++
++    private void showFingerDialog(final int fingerId) {
++        final EditText name = new EditText(this);
++        name.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
++        name.setSingleLine();
++        name.setText(nameOf(fingerId));
++        name.selectAll();
++        new AlertDialog.Builder(this)
++                .setTitle(R.string.fingerprint_edit_title)
++                .setView(name)
++                .setPositiveButton(R.string.fingerprint_rename, new DialogInterface.OnClickListener() {
++                    public void onClick(DialogInterface d, int which) {
++                        String n = name.getText().toString().trim();
++                        if (n.length() > 0) {
++                            mFpm.rename(fingerId, n);
++                            refresh();
++                        }
++                    }
++                })
++                .setNeutralButton(R.string.fingerprint_delete, new DialogInterface.OnClickListener() {
++                    public void onClick(DialogInterface d, int which) {
++                        confirmDelete(fingerId);
++                    }
++                })
++                .setNegativeButton(android.R.string.cancel, null)
++                .show();
++    }
++
++    private void confirmDelete(final int fingerId) {
++        new AlertDialog.Builder(this)
++                .setTitle(getString(R.string.fingerprint_delete_title, nameOf(fingerId)))
++                .setMessage(R.string.fingerprint_delete_message)
++                .setPositiveButton(R.string.fingerprint_delete, new DialogInterface.OnClickListener() {
++                    public void onClick(DialogInterface d, int which) {
++                        delete(fingerId);
++                    }
++                })
++                .setNegativeButton(android.R.string.cancel, null)
++                .show();
++    }
++
++    private void delete(int fingerId) {
++        mFpm.remove(fingerId, new FingerprintManager.RemovalCallback() {
++            @Override
++            public void onRemovalSucceeded(int id) {
++                refresh();
++            }
++
++            @Override
++            public void onRemovalError(int id, int errMsgId, CharSequence errString) {
++                Toast.makeText(FingerprintSettings.this, errString, Toast.LENGTH_SHORT).show();
++                refresh();
++            }
++        }, null);
++    }
++}

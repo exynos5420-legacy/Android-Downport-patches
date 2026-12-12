@@ -1,7 +1,7 @@
 From d46142930ff8818720e2ccc186c5b2ae1433708b Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 15:31:48 +0100
-Subject: [PATCH 13/15] OMXCodec: list the Exynos OMX components
+Subject: [PATCH 13/17] OMXCodec: list the Exynos OMX components
 
 OMX.Exynos.{AVC,MPEG4,H263}.{Decoder,Encoder} ahead of the OMX.SEC ones;
 they are plain OMX components and need none of the OMX.SEC quirks.

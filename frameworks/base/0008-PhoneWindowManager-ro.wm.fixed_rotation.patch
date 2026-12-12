@@ -1,7 +1,7 @@
 From e2adf664b1f6e0d4f5c21567c30bc9c8f4b7a76a Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 13:47:22 +0100
-Subject: [PATCH 08/15] PhoneWindowManager: ro.wm.fixed_rotation
+Subject: [PATCH 08/17] PhoneWindowManager: ro.wm.fixed_rotation
 
 Always use the given rotation; for displays that can't rotate layers in
 hardware with software GLES, where every rotated frame is composited on

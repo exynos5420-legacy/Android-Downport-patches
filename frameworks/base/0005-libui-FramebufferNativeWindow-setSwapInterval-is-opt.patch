@@ -1,7 +1,7 @@
 From b4eda419fac5db3a7bad67bc21fadbb361b4b69e Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 12:52:22 +0100
-Subject: [PATCH 05/15] libui: FramebufferNativeWindow: setSwapInterval is
+Subject: [PATCH 05/17] libui: FramebufferNativeWindow: setSwapInterval is
  optional in the fb HAL
 
 SurfaceFlinger crashed calling a NULL fb->setSwapInterval from

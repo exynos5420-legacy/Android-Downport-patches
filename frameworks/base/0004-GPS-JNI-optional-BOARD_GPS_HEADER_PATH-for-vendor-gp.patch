@@ -1,7 +1,7 @@
 From 9e78256b86dd2a9997d8da77950c050292a354bc Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 07:01:33 +0100
-Subject: [PATCH 04/15] GPS JNI: optional BOARD_GPS_HEADER_PATH for vendor
+Subject: [PATCH 04/17] GPS JNI: optional BOARD_GPS_HEADER_PATH for vendor
  gps.h layouts
 
 Samsung's KitKat GPS HAL adds a field to GpsSvInfo, which shifts the
