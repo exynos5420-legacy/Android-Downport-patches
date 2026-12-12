@@ -1,0 +1,101 @@
+From 3b579be1ead58b213ddbb211a8ebf1f9b16833f7 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 14:09:38 +0100
+Subject: [PATCH 16/17] SurfaceFlinger: blank the framebuffer on screen off
+ (BOARD_FB_BLANK_ON_SCREEN_OFF)
+
+Kernels without earlysuspend (autosleep, 3.4+) power the panel down only
+on FBIOBLANK, which later releases send through the hwcomposer; the
+Exynos s3c-fb driver also holds a wakeup source until then. GB only stops
+drawing, so the screen went dark but the device never suspended.
+DisplayHardware now blanks fb0 (FB_BLANK_POWERDOWN) when it releases the
+screen, before the kernel is told drawing stopped, and unblanks it before
+the first frame when it acquires the screen again.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I1c5f2c0ef1037f287f7876e0c5978bcaad1a180b
+---
+ services/surfaceflinger/Android.mk            |  6 +++
+ .../DisplayHardware/DisplayHardware.cpp       | 37 +++++++++++++++++++
+ 2 files changed, 43 insertions(+)
+
+diff --git a/services/surfaceflinger/Android.mk b/services/surfaceflinger/Android.mk
+index 853180d8e..6b40a00f0 100644
+--- a/services/surfaceflinger/Android.mk
++++ b/services/surfaceflinger/Android.mk
+@@ -26,6 +26,12 @@ ifeq ($(TARGET_BOARD_PLATFORM), omap3)
+ endif
+ endif
+ 
++# Kernels without earlysuspend (autosleep): blank the framebuffer on screen
++# off, or the display driver keeps the device awake
++ifeq ($(BOARD_FB_BLANK_ON_SCREEN_OFF), true)
++    LOCAL_CFLAGS += -DFB_BLANK_ON_SCREEN_OFF
++endif
++
+ ifeq ($(TARGET_DO_NOT_SETS_CAN_DRAW), true)
+     LOCAL_CFLAGS += -DDO_NOT_SET_CAN_DRAW
+ endif
+diff --git a/services/surfaceflinger/DisplayHardware/DisplayHardware.cpp b/services/surfaceflinger/DisplayHardware/DisplayHardware.cpp
+index 844cf1851..f6481d5d6 100644
+--- a/services/surfaceflinger/DisplayHardware/DisplayHardware.cpp
++++ b/services/surfaceflinger/DisplayHardware/DisplayHardware.cpp
+@@ -19,6 +19,14 @@
+ #include <string.h>
+ #include <math.h>
+ 
++#ifdef FB_BLANK_ON_SCREEN_OFF
++#include <errno.h>
++#include <fcntl.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <linux/fb.h>
++#endif
++
+ #include <cutils/properties.h>
+ 
+ #include <utils/RefBase.h>
+@@ -288,13 +296,42 @@ void DisplayHardware::fini()
+     overlay_control_close(mOverlayEngine);
+ }
+ 
++#ifdef FB_BLANK_ON_SCREEN_OFF
++/*
++ * Kernels without earlysuspend (autosleep, 3.4+) power the panel down only on
++ * FBIOBLANK, and their framebuffer driver keeps the system awake until then;
++ * later releases blank through the hwcomposer. Without it the screen goes
++ * dark but the device never suspends.
++ */
++static void blankFramebuffer(bool blank)
++{
++    int fd = open("/dev/graphics/fb0", O_RDWR);
++    if (fd < 0) {
++        LOGE("Cannot open fb0 to %s it: %s", blank ? "blank" : "unblank", strerror(errno));
++        return;
++    }
++    if (ioctl(fd, FBIOBLANK, blank ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK) < 0) {
++        LOGE("FBIOBLANK(%s) failed: %s", blank ? "powerdown" : "unblank", strerror(errno));
++    }
++    close(fd);
++}
++#endif
++
+ void DisplayHardware::releaseScreen() const
+ {
++#ifdef FB_BLANK_ON_SCREEN_OFF
++    // Drawing has stopped: power the panel down before telling the kernel.
++    blankFramebuffer(true);
++#endif
+     DisplayHardwareBase::releaseScreen();
+ }
+ 
+ void DisplayHardware::acquireScreen() const
+ {
++#ifdef FB_BLANK_ON_SCREEN_OFF
++    // Power the panel up before the first frame.
++    blankFramebuffer(false);
++#endif
+     DisplayHardwareBase::acquireScreen();
+ }
+ 

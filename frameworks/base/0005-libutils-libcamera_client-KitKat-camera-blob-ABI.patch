@@ -1,7 +1,7 @@
 From bd81d812f57ad747a4528e202dcf303bf799ea9e Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 19:13:22 +0100
-Subject: [PATCH 05/15] libutils/libcamera_client: KitKat camera blob ABI
+Subject: [PATCH 05/17] libutils/libcamera_client: KitKat camera blob ABI
 
 - VectorImpl/SortedVectorImpl without the reserved virtual slots (KitKat
   layout; the CM9 port needed the same for the camera blobs)

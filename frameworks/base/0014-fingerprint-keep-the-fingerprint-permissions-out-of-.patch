@@ -1,7 +1,7 @@
 From 19337bd99f301e0f68e5046e0bb067e1fc9a4b2a Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 13:29:15 +0100
-Subject: [PATCH 14/15] fingerprint: keep the fingerprint permissions out of
+Subject: [PATCH 14/17] fingerprint: keep the fingerprint permissions out of
  the public API
 
 USE_FINGERPRINT and MANAGE_FINGERPRINT are @hide like the rest of the

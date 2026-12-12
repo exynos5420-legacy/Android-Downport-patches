@@ -1,7 +1,7 @@
 From 762466ef59acb3869ca001a6b23422a819ab85af Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Sat, 12 Dec 2026 04:24:43 +0100
-Subject: [PATCH 11/15] telephony: LTE network modes
+Subject: [PATCH 11/17] telephony: LTE network modes
 
 - NETWORK_MODE_LTE_* (8-11, as in ICS) and their Phone.NT_MODE_* names
 - the default mode comes from ro.telephony.default_network, as in ICS

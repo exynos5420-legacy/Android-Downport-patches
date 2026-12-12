@@ -1,7 +1,7 @@
 From ac54cacd721c8adaceb4937d60f67a3d502fbf5a Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 17:04:38 +0100
-Subject: [PATCH 02/15] InputReader: pick MT slot mode from the device's
+Subject: [PATCH 02/17] InputReader: pick MT slot mode from the device's
  ABS_MT_SLOT axis
 
 Protocol B drivers send ABS_MT_SLOT only when the slot changes, so one

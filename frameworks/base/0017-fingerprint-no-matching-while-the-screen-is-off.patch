@@ -1,0 +1,113 @@
+From fa516e452b43ca3bfc512f91ee7167080e436e70 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 14:09:38 +0100
+Subject: [PATCH 17/17] fingerprint: no matching while the screen is off
+
+An armed sensor keeps its SPI clock and a wake lock (vfsspi_wake_lock),
+which kept the device out of deep sleep: GB shows the keyguard and resumes
+its unlock screen as the screen goes off, so the keyguard armed the sensor
+right after screen off.
+- keyguard: only start matching while the screen is on (onResume runs
+  again at screen on)
+- FingerprintService: cancel a running authentication on ACTION_SCREEN_OFF
+  (the client gets FINGERPRINT_ERROR_CANCELED), so no client keeps the
+  device awake
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I9d68012ceaf3e80cc15ddd2b71c7f3c9ee90b7a1
+---
+ .../policy/impl/KeyguardFingerprint.java      |  8 ++++++
+ .../android/server/FingerprintService.java    | 26 +++++++++++++++++++
+ 2 files changed, 34 insertions(+)
+
+diff --git a/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+index e8c7e5da2..60c35fc9e 100644
+--- a/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
++++ b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+@@ -19,6 +19,7 @@ package com.android.internal.policy.impl;
+ import android.content.Context;
+ import android.hardware.fingerprint.FingerprintManager;
+ import android.os.Handler;
++import android.os.PowerManager;
+ import android.os.Vibrator;
+ import android.util.Log;
+ import android.widget.TextView;
+@@ -84,6 +85,13 @@ class KeyguardFingerprint {
+         if (mListening || !isUsable()) {
+             return;
+         }
++        // GB shows the keyguard (and resumes its screen) as the screen goes
++        // off: an armed sensor holds a wake lock, so only arm it while the
++        // screen is on. onResume() runs again at screen on.
++        PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
++        if (pm != null && !pm.isScreenOn()) {
++            return;
++        }
+         long lockout = mFpm.getLockoutRemaining();
+         if (lockout > 0) {
+             showHint(FingerprintManager.getErrorString(mContext,
+diff --git a/services/java/com/android/server/FingerprintService.java b/services/java/com/android/server/FingerprintService.java
+index 752fc64f1..170c79bd8 100644
+--- a/services/java/com/android/server/FingerprintService.java
++++ b/services/java/com/android/server/FingerprintService.java
+@@ -17,7 +17,10 @@
+ 
+ package com.android.server;
+ 
++import android.content.BroadcastReceiver;
+ import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
+ import android.content.pm.PackageManager;
+ import android.hardware.fingerprint.FingerprintManager;
+ import android.hardware.fingerprint.IFingerprintService;
+@@ -79,6 +82,7 @@ public class FingerprintService extends IFingerprintService.Stub {
+     private static final int MSG_OPEN = 2;
+     private static final int MSG_START = 3;
+     private static final int MSG_CANCEL = 4;
++    private static final int MSG_SCREEN_OFF = 5;
+ 
+     private static final int OP_AUTHENTICATE = 1;
+     private static final int OP_ENROLL = 2;
+@@ -147,11 +151,24 @@ public class FingerprintService extends IFingerprintService.Stub {
+                     case MSG_CANCEL:
+                         handleCancel((IBinder) msg.obj);
+                         break;
++                    case MSG_SCREEN_OFF:
++                        handleScreenOff();
++                        break;
+                 }
+             }
+         };
+         // Opening calibrates the sensor (about a second): not on the boot path.
+         mHandler.sendEmptyMessage(MSG_OPEN);
++
++        // A waiting sensor keeps its SPI clock and a wake lock: matching stops
++        // when the screen goes off, so no client keeps the device awake.
++        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
++        mContext.registerReceiver(new BroadcastReceiver() {
++            @Override
++            public void onReceive(Context context, Intent intent) {
++                mHandler.sendEmptyMessage(MSG_SCREEN_OFF);
++            }
++        }, filter, null, mHandler);
+     }
+ 
+     /** Called from HAL threads (JNI) with the HAL's locks held: only queue. */
+@@ -243,6 +260,15 @@ public class FingerprintService extends IFingerprintService.Stub {
+         }
+     }
+ 
++    private void handleScreenOff() {
++        if (mCurrent != null && mCurrent.op == OP_AUTHENTICATE) {
++            if (DEBUG) Slog.d(TAG, "Screen off: cancelling authentication");
++            Client c = mCurrent;
++            stopCurrent();
++            sendError(c, FingerprintManager.FINGERPRINT_ERROR_CANCELED);
++        }
++    }
++
+     /** Ends the running operation in the HAL; the client is not told. */
+     private void stopCurrent() {
+         Client c = mCurrent;
