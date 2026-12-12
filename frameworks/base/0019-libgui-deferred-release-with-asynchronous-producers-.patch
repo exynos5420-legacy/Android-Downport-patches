@@ -1,0 +1,56 @@
+From 365287a7c756f0f40d7c2c46938951f4867678ed Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 23:45:38 +0100
+Subject: [PATCH] libgui: deferred release with asynchronous producers (video)
+
+- dequeueBuffer: an asynchronous producer (OMX video decoder) failed with
+  'no available buffer slots' when the only spare buffer was held back
+  until the next composition; wait for it (at most 100 ms, then release
+  it, for layers that aren't composed)
+- MIN_UNDEQUEUED_BUFFERS is one higher for asynchronous producers while
+  deferred release is on, so decoders allocate the buffer the consumer
+  holds back (mini-stutters in 1080p playback)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaydQnni6oEqNbF1qzsH
+Change-Id: I9e71823589d3b4650bf3da83544ac1cbafb3b7e2
+---
+ libs/gui/SurfaceTexture.cpp | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/libs/gui/SurfaceTexture.cpp b/libs/gui/SurfaceTexture.cpp
+index 04ab3efb96..64133f7a33 100644
+--- a/libs/gui/SurfaceTexture.cpp
++++ b/libs/gui/SurfaceTexture.cpp
+@@ -448,6 +448,19 @@ status_t SurfaceTexture::dequeueBuffer(int *outBuf, uint32_t w, uint32_t h,
+             // we're in synchronous mode and didn't find a buffer, we need to
+             // wait for some buffers to be consumed
+             tryAgain = mSynchronousMode && (foundSync == INVALID_BUFFER_SLOT);
++            // asynchronous producers (video decoders) don't wait for a buffer,
++            // but one held back by deferred release is free after the next
++            // composition: wait for it rather than failing
++            if (!tryAgain && found == INVALID_BUFFER_SLOT &&
++                    mPendingRelease != INVALID_BUFFER_SLOT) {
++                // ...but not forever: a layer that isn't composed (hidden)
++                // never gets its buffer released by SurfaceFlinger
++                if (mDequeueCondition.waitRelative(mMutex, ms2ns(100)) == TIMED_OUT) {
++                    releasePendingBufferLocked();
++                }
++                tryAgain = true;
++                continue;
++            }
+             if (tryAgain) {
+                 mDequeueCondition.wait(mMutex);
+             }
+@@ -1290,6 +1303,11 @@ int SurfaceTexture::query(int what, int* outValue)
+     case NATIVE_WINDOW_MIN_UNDEQUEUED_BUFFERS:
+         value = mSynchronousMode ?
+                 (MIN_UNDEQUEUED_BUFFERS-1) : MIN_UNDEQUEUED_BUFFERS;
++        // asynchronous producers (video decoders) size their buffer count
++        // from this: with deferred release the consumer holds one more
++        if (!mSynchronousMode && mDeferRelease) {
++            value++;
++        }
+         break;
+ #ifdef QCOM_HARDWARE
+     case NATIVE_WINDOW_NUM_BUFFERS:
