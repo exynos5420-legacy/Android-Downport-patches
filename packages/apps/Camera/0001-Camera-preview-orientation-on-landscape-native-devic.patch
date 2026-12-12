@@ -1,0 +1,65 @@
+From 77470c720b58334a47107422673ac1fa7e58c718 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 14:34:38 +0100
+Subject: [PATCH] Camera: preview orientation on landscape-native devices
+
+setCameraDisplayOrientation() assumed the landscape layout is display
+rotation 90, as on phones. On tablets whose natural orientation is
+landscape it is 0, so the preview was turned by 90 degrees and squeezed.
+Take the rotation of the landscape layout from the display's natural
+orientation instead (still independent of the current rotation).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GixaycLQpzfUL4UQpG1C7a
+Change-Id: I9f67df0da0770971b9ce3d6f3ac1a66d47500ec4
+---
+ src/com/android/camera/Util.java | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/src/com/android/camera/Util.java b/src/com/android/camera/Util.java
+index eb56efb..e4accfa 100644
+--- a/src/com/android/camera/Util.java
++++ b/src/com/android/camera/Util.java
+@@ -25,6 +25,7 @@ import android.graphics.Matrix;
+ import android.hardware.Camera;
+ import android.hardware.Camera.Parameters;
+ import android.util.Log;
++import android.view.Display;
+ import android.view.Surface;
+ import android.view.View;
+ import android.view.animation.Animation;
+@@ -312,6 +313,20 @@ public class Util {
+         return 0;
+     }
+ 
++    /**
++     * The display rotation of the landscape layout: 0 if the display's natural
++     * orientation is landscape, else 90. Unlike getDisplayRotation() this does
++     * not depend on the current rotation.
++     */
++    public static int landscapeRotation(Activity activity) {
++        Display display = activity.getWindowManager().getDefaultDisplay();
++        int rotation = display.getRotation();
++        boolean wide = display.getWidth() > display.getHeight();
++        boolean sideways = rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270;
++        boolean naturalLandscape = wide != sideways;
++        return naturalLandscape ? 0 : 90;
++    }
++
+     public static void setCameraDisplayOrientation(Activity activity,
+             int cameraId, Camera camera) {
+         // See android.hardware.Camera.setCameraDisplayOrientation for
+@@ -321,9 +336,10 @@ public class Util {
+         // We're always working in a landscape layout. We can ignore getDisplayRotation
+         // figure which can provide incorrect rotation or provide rotation figure too
+         // soon, such as when opening from the lockscreen which is portrait.
+-        // As intended layout is landscape, we aim for 90 degrees from which to calculate
+-        // orientation.
+-        int degrees = 90;
++        // As intended layout is landscape, we aim for the rotation of the landscape
++        // layout: 90 degrees on devices whose natural orientation is portrait
++        // (phones), 0 on landscape-native devices (tablets).
++        int degrees = landscapeRotation(activity);
+         int result;
+         if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT &&
+                 info.orientation != 90) {
