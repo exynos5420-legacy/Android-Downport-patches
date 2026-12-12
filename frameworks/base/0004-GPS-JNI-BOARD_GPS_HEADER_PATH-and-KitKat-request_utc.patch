@@ -1,7 +1,7 @@
 From c9ea8c916d0d74b753e61bc6feffc462770c508e Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 19:04:46 +0100
-Subject: [PATCH 04/19] GPS JNI: BOARD_GPS_HEADER_PATH and KitKat
+Subject: [PATCH 04/21] GPS JNI: BOARD_GPS_HEADER_PATH and KitKat
  request_utc_time slot
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

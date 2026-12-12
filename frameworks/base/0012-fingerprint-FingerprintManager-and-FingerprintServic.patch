@@ -1,7 +1,7 @@
 From f72dd1c18725c215ca1affbda1401b343460458c Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 13:06:17 +0100
-Subject: [PATCH 12/19] fingerprint: FingerprintManager and FingerprintService
+Subject: [PATCH 12/21] fingerprint: FingerprintManager and FingerprintService
  (6.0 backport)
 
 - android.hardware.fingerprint.FingerprintManager, IFingerprintService and

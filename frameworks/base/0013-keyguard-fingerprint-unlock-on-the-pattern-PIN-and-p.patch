@@ -1,7 +1,7 @@
 From 4cdeb19fba87fa036e87051a560ce097319500ea Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 13:06:17 +0100
-Subject: [PATCH 13/19] keyguard: fingerprint unlock on the pattern, PIN and
+Subject: [PATCH 13/21] keyguard: fingerprint unlock on the pattern, PIN and
  password screens
 
 As on Android 6.0: with an enrolled finger, a swipe dismisses the secure

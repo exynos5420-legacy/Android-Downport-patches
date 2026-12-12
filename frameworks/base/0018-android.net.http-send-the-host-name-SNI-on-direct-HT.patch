@@ -1,7 +1,7 @@
 From 61321bf1a2e3fa027fa40bf6eaedd49d6e97c7f2 Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 15:11:42 +0100
-Subject: [PATCH 18/19] android.net.http: send the host name (SNI) on direct
+Subject: [PATCH 18/21] android.net.http: send the host name (SNI) on direct
  HTTPS connections
 
 HttpsConnection connects an unconnected SSL socket when there is no proxy,

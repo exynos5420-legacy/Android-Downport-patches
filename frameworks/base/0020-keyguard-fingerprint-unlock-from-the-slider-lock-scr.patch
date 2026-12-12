@@ -1,0 +1,200 @@
+From 180ca45e2c7faf1c44cf02fff13caed97f614ac0 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 17:04:16 +0100
+Subject: [PATCH 20/21] keyguard: fingerprint unlock from the slider lock
+ screen, robust arming
+
+- CM7 shows its slider LockScreen in front of the PIN/pattern/password
+  screen (unless disabled in CMParts), and only the visible screen is
+  resumed: the slider now accepts an enrolled finger too and dismisses the
+  whole keyguard
+- each keyguard screen uses a FingerprintManager of its own: the shared
+  per-process manager let one screen's cancel() end another's matching
+  without a callback, which then never armed again
+- arming waits for the screen with SCREEN_ON and a short poll, as the
+  broadcast may come before the keyguard resumes its screen
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ib7322c65a9986aba3e69c240842d8550d3a36f6a
+---
+ .../policy/impl/KeyguardFingerprint.java      | 45 ++++++++++++++++++-
+ .../internal/policy/impl/LockScreen.java      | 15 +++++++
+ 2 files changed, 59 insertions(+), 1 deletion(-)
+
+diff --git a/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+index 5ada48640..7b08e704a 100644
+--- a/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
++++ b/policy/src/com/android/internal/policy/impl/KeyguardFingerprint.java
+@@ -21,6 +21,9 @@ import android.content.Context;
+ import android.content.Intent;
+ import android.content.IntentFilter;
+ import android.hardware.fingerprint.FingerprintManager;
++import android.hardware.fingerprint.IFingerprintService;
++import android.os.IBinder;
++import android.os.ServiceManager;
+ import android.os.Handler;
+ import android.os.PowerManager;
+ import android.os.Vibrator;
+@@ -38,6 +41,7 @@ import com.android.internal.R;
+  */
+ class KeyguardFingerprint {
+     private static final String TAG = "KeyguardFingerprint";
++    private static final boolean DEBUG = false;
+     /** How long a hint stays before the screen's own text is restored. */
+     private static final long HINT_MS = 2000;
+     /** Retry after the service's lockout or an error, at most this often. */
+@@ -56,6 +60,10 @@ class KeyguardFingerprint {
+     private final Handler mHandler = new Handler();
+     private boolean mListening;
+     private boolean mWaitingForScreen;
++    private int mScreenPolls;
++    /** While waiting for the screen: re-check this often, this many times. */
++    private static final long SCREEN_POLL_MS = 200;
++    private static final int SCREEN_POLLS_MAX = 25;
+ 
+     /** Set once the pattern/PIN/password was entered since boot. */
+     private static boolean sCredentialEntered;
+@@ -71,7 +79,12 @@ class KeyguardFingerprint {
+         mCallback = callback;
+         mStatus = status;
+         mHost = host;
+-        mFpm = (FingerprintManager) context.getSystemService(Context.FINGERPRINT_SERVICE);
++        // A manager of our own: getSystemService() shares one per process (one
++        // token, one callback), so another keyguard screen's cancel() would end
++        // our matching without telling us, and we would never arm again.
++        IBinder b = ServiceManager.getService(Context.FINGERPRINT_SERVICE);
++        mFpm = b == null ? null
++                : new FingerprintManager(context, IFingerprintService.Stub.asInterface(b));
+     }
+ 
+     /** Whether swiping a finger unlocks (sensor present, a finger enrolled). */
+@@ -86,6 +99,8 @@ class KeyguardFingerprint {
+ 
+     /** Call from the screen's onResume(). */
+     void start() {
++        if (DEBUG) Log.d(TAG, this + " start: listening=" + mListening + " credential="
++                + sCredentialEntered + " usable=" + (mFpm != null && isUsable()));
+         if (mListening || !isUsable()) {
+             return;
+         }
+@@ -119,15 +134,39 @@ class KeyguardFingerprint {
+         }
+     };
+ 
++    /*
++     * The keyguard may resume its screen right after SCREEN_ON was sent, so
++     * the broadcast alone can be missed: poll the screen state for a while
++     * as well. Whichever comes first arms the sensor.
++     */
++    private final Runnable mScreenPoll = new Runnable() {
++        public void run() {
++            if (!mWaitingForScreen) {
++                return;
++            }
++            PowerManager pm = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
++            if (pm == null || pm.isScreenOn()) {
++                stopWaitingForScreen();
++                start();
++            } else if (++mScreenPolls < SCREEN_POLLS_MAX) {
++                mHandler.postDelayed(this, SCREEN_POLL_MS);
++            }
++        }
++    };
++
+     private void waitForScreenOn() {
+         if (!mWaitingForScreen) {
+             mWaitingForScreen = true;
+             mContext.registerReceiver(mScreenOnReceiver,
+                     new IntentFilter(Intent.ACTION_SCREEN_ON), null, mHandler);
+         }
++        mScreenPolls = 0;
++        mHandler.removeCallbacks(mScreenPoll);
++        mHandler.postDelayed(mScreenPoll, SCREEN_POLL_MS);
+     }
+ 
+     private void stopWaitingForScreen() {
++        mHandler.removeCallbacks(mScreenPoll);
+         if (mWaitingForScreen) {
+             mWaitingForScreen = false;
+             try {
+@@ -140,6 +179,7 @@ class KeyguardFingerprint {
+ 
+     /** Call from the screen's onPause() and cleanUp(). */
+     void stop() {
++        if (DEBUG) Log.d(TAG, this + " stop: listening=" + mListening);
+         stopWaitingForScreen();
+         mHandler.removeCallbacks(mRetry);
+         mHandler.removeCallbacks(mRestore);
+@@ -189,6 +229,7 @@ class KeyguardFingerprint {
+ 
+         @Override
+         public void onAuthenticationFailed() {
++            if (DEBUG) Log.d(TAG, "rejected");
+             mCallback.pokeWakelock();
+             vibrate();
+             showHint(mContext.getString(R.string.lockscreen_fingerprint_not_recognized));
+@@ -196,12 +237,14 @@ class KeyguardFingerprint {
+ 
+         @Override
+         public void onAuthenticationHelp(int helpCode, CharSequence helpString) {
++            if (DEBUG) Log.d(TAG, "help " + helpCode);
+             mCallback.pokeWakelock();
+             showHint(helpString);
+         }
+ 
+         @Override
+         public void onAuthenticationError(int errorCode, CharSequence errString) {
++            if (DEBUG) Log.d(TAG, "error " + errorCode);
+             mListening = false;
+             if (errorCode == FingerprintManager.FINGERPRINT_ERROR_CANCELED) {
+                 return;
+diff --git a/policy/src/com/android/internal/policy/impl/LockScreen.java b/policy/src/com/android/internal/policy/impl/LockScreen.java
+index ebf01153f..143d18430 100644
+--- a/policy/src/com/android/internal/policy/impl/LockScreen.java
++++ b/policy/src/com/android/internal/policy/impl/LockScreen.java
+@@ -122,6 +122,7 @@ class LockScreen extends LinearLayout implements KeyguardScreen, KeyguardUpdateM
+     private TextView mStatusAlarm;
+     private TextView mStatusCalendar;
+     private TextView mScreenLocked;
++    private KeyguardFingerprint mFingerprint;
+     private TextView mEmergencyCallText;
+     private Button mEmergencyCallButton;
+     private ImageButton mPlayIcon;
+@@ -406,6 +407,17 @@ class LockScreen extends LinearLayout implements KeyguardScreen, KeyguardUpdateM
+         mNowPlaying.setTextColor(0xffffffff);
+ 
+         mScreenLocked = (TextView) findViewById(R.id.screenLocked);
++        // CM7 shows this slider in front of the PIN/pattern/password screen
++        // (unless disabled in CMParts): a swipe of an enrolled finger here
++        // dismisses the whole keyguard as well.
++        mFingerprint = new KeyguardFingerprint(context, callback, mScreenLocked,
++                new KeyguardFingerprint.Host() {
++                    public void restoreStatus() {
++                        if (mUpdateMonitor != null) {
++                            resetStatusInfo(mUpdateMonitor);
++                        }
++                    }
++                });
+ 
+         mRotarySelector = (RotarySelector) findViewById(R.id.rotary_selector);
+ 
+@@ -1501,16 +1513,19 @@ class LockScreen extends LinearLayout implements KeyguardScreen, KeyguardUpdateM
+         if (mUseRingLockscreen) {
+             mRingSelector.setVisibility(View.VISIBLE);
+         }
++        mFingerprint.stop();
+     }
+ 
+     /** {@inheritDoc} */
+     public void onResume() {
+         resetStatusInfo(mUpdateMonitor);
+         mLockPatternUtils.updateEmergencyCallButtonState(mEmergencyCallButton);
++        mFingerprint.start();
+     }
+ 
+     /** {@inheritDoc} */
+     public void cleanUp() {
++        mFingerprint.stop();
+         mUpdateMonitor.removeCallback(this); // this must be first
+         mLockPatternUtils = null;
+         mUpdateMonitor = null;

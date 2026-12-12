@@ -1,0 +1,72 @@
+From 693d44f41a3ff100ffb7db4ab69397d83849733e Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 12 Dec 2026 17:04:16 +0100
+Subject: [PATCH 21/21] First boot fixes: HOME key, fingerprint directory
+
+- KeyguardUpdateMonitor re-reads DEVICE_PROVISIONED while it is unset: a
+  missed change on first boot left keyguard treating the device as
+  unprovisioned, so HOME did nothing until the next boot
+- FingerprintService creates /data/system/fingerprint (0700) itself: on a
+  fresh /data init's mkdir runs before /data/system exists
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Icc06f66c495036c338ed4736082e29e244d7116b
+---
+ .../internal/policy/impl/KeyguardUpdateMonitor.java   |  7 +++++++
+ .../java/com/android/server/FingerprintService.java   | 11 +++++++++--
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/policy/src/com/android/internal/policy/impl/KeyguardUpdateMonitor.java b/policy/src/com/android/internal/policy/impl/KeyguardUpdateMonitor.java
+index e6c482d1c..3b48a6bfc 100644
+--- a/policy/src/com/android/internal/policy/impl/KeyguardUpdateMonitor.java
++++ b/policy/src/com/android/internal/policy/impl/KeyguardUpdateMonitor.java
+@@ -533,6 +533,13 @@ public class KeyguardUpdateMonitor {
+      *   the setup wizard)
+      */
+     public boolean isDeviceProvisioned() {
++        if (!mDeviceProvisioned) {
++            // A missed DEVICE_PROVISIONED change on first boot left keyguard
++            // treating the device as unprovisioned (HOME ignored) until the
++            // next boot: re-read it until it is set.
++            mDeviceProvisioned = Settings.Secure.getInt(mContext.getContentResolver(),
++                    Settings.Secure.DEVICE_PROVISIONED, 0) != 0;
++        }
+         return mDeviceProvisioned;
+     }
+ 
+diff --git a/services/java/com/android/server/FingerprintService.java b/services/java/com/android/server/FingerprintService.java
+index 170c79bd8..00d558160 100644
+--- a/services/java/com/android/server/FingerprintService.java
++++ b/services/java/com/android/server/FingerprintService.java
+@@ -182,8 +182,13 @@ public class FingerprintService extends IFingerprintService.Stub {
+     private void handleOpen() {
+         File dir = new File(FP_DATA_DIR);
+         if (!dir.isDirectory()) {
+-            Slog.e(TAG, FP_DATA_DIR + " is missing; fingerprint disabled");
+-            return;
++            // init's mkdir runs before /data/system exists on a fresh /data
++            if (!dir.mkdirs()) {
++                Slog.e(TAG, "Cannot create " + FP_DATA_DIR + "; fingerprint disabled");
++                return;
++            }
++            android.os.FileUtils.setPermissions(FP_DATA_DIR,
++                    android.os.FileUtils.S_IRWXU, -1, -1);
+         }
+         loadNames();
+         mSecureUserId = loadSecureUserId();
+@@ -211,6 +216,7 @@ public class FingerprintService extends IFingerprintService.Stub {
+         }
+         if (mCurrent != null) {
+             Client old = mCurrent;
++            if (DEBUG) Slog.d(TAG, "op " + client.op + " preempts op " + old.op);
+             stopCurrent();
+             if (old.token != client.token) {
+                 sendError(old, FingerprintManager.FINGERPRINT_ERROR_CANCELED);
+@@ -255,6 +261,7 @@ public class FingerprintService extends IFingerprintService.Stub {
+     }
+ 
+     private void handleCancel(IBinder token) {
++        if (DEBUG) Slog.d(TAG, "cancel from " + token + ", current " + (mCurrent == null ? null : mCurrent.token));
+         if (mCurrent != null && mCurrent.token == token) {
+             stopCurrent();
+         }

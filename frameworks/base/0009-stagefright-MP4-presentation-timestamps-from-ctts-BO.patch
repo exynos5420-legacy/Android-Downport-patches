@@ -1,7 +1,7 @@
 From db505ed1c9c0ad459c038bbdf15994e454ec7cb9 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Sat, 12 Dec 2026 03:20:33 +0100
-Subject: [PATCH 09/19] stagefright: MP4 presentation timestamps from ctts
+Subject: [PATCH 09/21] stagefright: MP4 presentation timestamps from ctts
  (BOARD_USE_MP4_CTTS)
 
 Non-OMAP GB timestamps MP4 samples with their decode time. Hardware
