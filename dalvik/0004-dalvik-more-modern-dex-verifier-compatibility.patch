@@ -1,0 +1,311 @@
+From 4c8150d49348b77265b59b1549b7eae10334fced Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 19 Dec 2026 02:33:08 +0100
+Subject: [PATCH 4/4] dalvik: more modern dex/verifier compatibility
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Change-Id: I7ed79588ad2e842a98c7c5ea2b83ba2ff9c21dc9
+---
+ vm/analysis/CodeVerify.cpp | 124 +++++++++++++++++++++++++++----------
+ vm/analysis/Optimize.cpp   |   3 +-
+ 2 files changed, 94 insertions(+), 33 deletions(-)
+
+diff --git a/vm/analysis/CodeVerify.cpp b/vm/analysis/CodeVerify.cpp
+index c7336fe6b..8d3ef5596 100644
+--- a/vm/analysis/CodeVerify.cpp
++++ b/vm/analysis/CodeVerify.cpp
+@@ -305,6 +305,21 @@ static bool canConvertTo1nr(RegType srcType, RegType checkType)
+     return false;
+ }
+ 
++static inline RegType getRegisterType(const RegisterLine* registerLine, u4 vsrc);
++
++/*
++ * Newer compilers leave out the narrowing conversion and write int values with
++ * the boolean, byte, char and short variants of the put instructions.  Array
++ * elements are cut to size by the store, and fields have a 32-bit slot each,
++ * so this can't touch anything else.
++ */
++static bool isNarrowStore(RegType srcType, RegType instrType)
++{
++    return (instrType == kRegTypeBoolean || instrType == kRegTypeByte ||
++            instrType == kRegTypeShort || instrType == kRegTypeChar) &&
++        srcType >= kRegTypeZero && srcType <= kRegTypeInteger;
++}
++
+ /*
+  * Determine whether the category-2 types are compatible.
+  */
+@@ -607,6 +622,38 @@ static bool isClassInitMethod(const Method* meth)
+ }
+ #endif
+ 
++static RegType getMethodReturnType(const Method* meth);
++
++/*
++ * Get the type for a register that receives a value declared as "descriptor",
++ * where "clazz" is the result of the lookup.
++ *
++ * If the class can't be loaded then "clazz" is the replacement for it, but
++ * there can't be any instance either, so the value can only be null.  Treating
++ * it as such keeps methods that mention classes of newer versions usable.
++ */
++static RegType regTypeForValue(ClassObject* clazz, const char* descriptor)
++{
++    if (!gDvm.optimizing && strcmp(clazz->descriptor, descriptor) != 0)
++        return kRegTypeZero;
++    return regTypeFromClass(clazz);
++}
++
++/*
++ * Get the type of the result of a call to "calledMethod".
++ */
++static RegType getInvokeResultType(const Method* calledMethod)
++{
++    RegType type = getMethodReturnType(calledMethod);
++    const char* descriptor = dexProtoGetReturnType(&calledMethod->prototype);
++
++    if (*descriptor == 'L' || *descriptor == '[') {
++        type = regTypeForValue(regTypeInitializedReferenceToClass(type),
++            descriptor);
++    }
++    return type;
++}
++
+ /*
+  * Look up a class reference given as a simple string descriptor.
+  *
+@@ -838,7 +885,7 @@ static bool setTypesFromSignature(const Method* meth, RegType* regTypes,
+                     lookupClassByDescriptor(meth, descriptor, &failure);
+                 if (!VERIFY_OK(failure))
+                     goto bad_sig;
+-                regTypes[argStart + actualArgs] = regTypeFromClass(clazz);
++                regTypes[argStart + actualArgs] = regTypeForValue(clazz, descriptor);
+             }
+             actualArgs++;
+             break;
+@@ -1296,15 +1343,18 @@ static Method* verifyInvocationArgs(const Method* meth,
+             actualArgs++;
+             break;
+         case 'Z':
+-            verifyRegisterType(registerLine, getReg, kRegTypeBoolean, pFailure);
++            if (!isNarrowStore(getRegisterType(registerLine, getReg), kRegTypeBoolean))
++                verifyRegisterType(registerLine, getReg, kRegTypeBoolean, pFailure);
+             actualArgs++;
+             break;
+         case 'C':
+-            verifyRegisterType(registerLine, getReg, kRegTypeChar, pFailure);
++            if (!isNarrowStore(getRegisterType(registerLine, getReg), kRegTypeChar))
++                verifyRegisterType(registerLine, getReg, kRegTypeChar, pFailure);
+             actualArgs++;
+             break;
+         case 'B':
+-            verifyRegisterType(registerLine, getReg, kRegTypeByte, pFailure);
++            if (!isNarrowStore(getRegisterType(registerLine, getReg), kRegTypeByte))
++                verifyRegisterType(registerLine, getReg, kRegTypeByte, pFailure);
+             actualArgs++;
+             break;
+         case 'I':
+@@ -1312,7 +1362,8 @@ static Method* verifyInvocationArgs(const Method* meth,
+             actualArgs++;
+             break;
+         case 'S':
+-            verifyRegisterType(registerLine, getReg, kRegTypeShort, pFailure);
++            if (!isNarrowStore(getRegisterType(registerLine, getReg), kRegTypeShort))
++                verifyRegisterType(registerLine, getReg, kRegTypeShort, pFailure);
+             actualArgs++;
+             break;
+         case 'F':
+@@ -2959,7 +3010,11 @@ static ClassObject* getCaughtExceptionType(const Method* meth, int insnIdx,
+                      * this we run the risk of having a non-Throwable
+                      * introduced at runtime.  However, that won't pass
+                      * an instanceof test, so is essentially harmless. */
+-                } else {
++                    if (!gDvm.optimizing)
++                        clazz = gDvm.exThrowable;
++                }
++
++                if (clazz != NULL) {
+                     if (commonSuper == NULL)
+                         commonSuper = clazz;
+                     else
+@@ -4704,8 +4759,10 @@ aput_1nr_common:
+             if (srcType == kRegTypeFloat && tmpType == kRegTypeInteger)
+                 tmpType = kRegTypeFloat;
+ 
++            const bool narrowStore = isNarrowStore(srcType, tmpType);
++
+             /* make sure the source register has the correct type */
+-            if (!canConvertTo1nr(srcType, tmpType)) {
++            if (!narrowStore && !canConvertTo1nr(srcType, tmpType)) {
+                 LOG_VFY("VFY: invalid reg type %d on aput instr (need %d)",
+                     srcType, tmpType);
+                 failure = VERIFY_ERROR_GENERIC;
+@@ -4736,7 +4793,8 @@ aput_1nr_common:
+             if (dstType == kRegTypeFloat && tmpType == kRegTypeInteger)
+                 tmpType = kRegTypeFloat;
+ 
+-            verifyRegisterType(workLine, decInsn.vA, dstType, &failure);
++            if (!narrowStore)
++                verifyRegisterType(workLine, decInsn.vA, dstType, &failure);
+ 
+             if (dstType == kRegTypeUnknown ||
+                 !checkFieldArrayStore1nr(tmpType, dstType)) {
+@@ -4947,7 +5005,7 @@ iget_1nr_common:
+             if (VERIFY_OK(failure)) {
+                 assert(!dvmIsPrimitiveClass(fieldClass));
+                 setRegisterType(workLine, decInsn.vA,
+-                    regTypeFromClass(fieldClass));
++                    regTypeForValue(fieldClass, instField->signature));
+             }
+         }
+         break;
+@@ -4985,12 +5043,14 @@ iput_1nr_common:
+             if (tmpType == kRegTypeBoolean && srcType == kRegTypeByte)
+                 tmpType = kRegTypeByte;
+ 
++            const bool narrowStore = isNarrowStore(srcType, tmpType);
++
+             /* correct if float */
+             if (srcType == kRegTypeFloat && tmpType == kRegTypeInteger)
+               tmpType = kRegTypeFloat;
+ 
+             /* make sure the source register has the correct type */
+-            if (!canConvertTo1nr(srcType, tmpType)) {
++            if (!narrowStore && !canConvertTo1nr(srcType, tmpType)) {
+                 LOG_VFY("VFY: invalid reg type %d on iput instr (need %d)",
+                     srcType, tmpType);
+                 failure = VERIFY_ERROR_GENERIC;
+@@ -5016,7 +5076,8 @@ iput_1nr_common:
+             if (fieldType == kRegTypeBoolean && srcType == kRegTypeByte)
+                 fieldType = kRegTypeByte;
+ 
+-            verifyRegisterType(workLine, decInsn.vA, fieldType, &failure);
++            if (!narrowStore)
++                verifyRegisterType(workLine, decInsn.vA, fieldType, &failure);
+ 
+             if (fieldType == kRegTypeUnknown ||
+                 !checkFieldArrayStore1nr(tmpType, fieldType))
+@@ -5228,7 +5289,8 @@ sget_1nr_common:
+                 failure = VERIFY_ERROR_GENERIC;
+                 break;
+             }
+-            setRegisterType(workLine, decInsn.vA, regTypeFromClass(fieldClass));
++            setRegisterType(workLine, decInsn.vA,
++                regTypeForValue(fieldClass, staticField->signature));
+         }
+         break;
+     case OP_SPUT:
+@@ -5265,12 +5327,14 @@ sput_1nr_common:
+             if (tmpType == kRegTypeBoolean && srcType == kRegTypeByte)
+                 tmpType = kRegTypeByte;
+ 
++            const bool narrowStore = isNarrowStore(srcType, tmpType);
++
+             /* correct if float */
+             if (srcType == kRegTypeFloat && tmpType == kRegTypeInteger)
+               tmpType = kRegTypeFloat;
+ 
+             /* make sure the source register has the correct type */
+-            if (!canConvertTo1nr(srcType, tmpType)) {
++            if (!narrowStore && !canConvertTo1nr(srcType, tmpType)) {
+                 LOG_VFY("VFY: invalid reg type %d on sput instr (need %d)",
+                     srcType, tmpType);
+                 failure = VERIFY_ERROR_GENERIC;
+@@ -5300,7 +5364,8 @@ sput_1nr_common:
+             if (fieldType == kRegTypeBoolean && srcType == kRegTypeByte)
+                 fieldType = kRegTypeByte;
+ 
+-            verifyRegisterType(workLine, decInsn.vA, fieldType, &failure);
++            if (!narrowStore)
++                verifyRegisterType(workLine, decInsn.vA, fieldType, &failure);
+ 
+             if (fieldType == kRegTypeUnknown ||
+                 !checkFieldArrayStore1nr(tmpType, fieldType)) {
+@@ -5427,7 +5492,7 @@ sput_1nr_common:
+                             isSuper, &failure);
+             if (!VERIFY_OK(failure))
+                 break;
+-            returnType = getMethodReturnType(calledMethod);
++            returnType = getInvokeResultType(calledMethod);
+             setResultRegisterType(workLine, insnRegCount, returnType);
+             justSetResult = true;
+         }
+@@ -5451,11 +5516,8 @@ sput_1nr_common:
+             /*
+              * Some additional checks when calling <init>.  We know from
+              * the invocation arg check that the "this" argument is an
+-             * instance of calledMethod->clazz.  Now we further restrict
+-             * that to require that calledMethod->clazz is the same as
+-             * this->clazz or this->super, allowing the latter only if
+-             * the "this" argument is the same as the "this" argument to
+-             * this method (which implies that we're in <init> ourselves).
++             * instance of calledMethod->clazz, which may also be one of its
++             * superclasses.
+              */
+             if (isInitMethod(calledMethod)) {
+                 RegType thisType;
+@@ -5475,15 +5537,13 @@ sput_1nr_common:
+                 thisClass = regTypeReferenceToClass(thisType, uninitMap);
+                 assert(thisClass != NULL);
+ 
+-                /* must be in same class or in superclass */
+-                if (calledMethod->clazz == thisClass->super) {
+-                    if (thisClass != meth->clazz) {
+-                        LOG_VFY("VFY: invoke-direct <init> on super only "
+-                            "allowed for 'this' in <init>");
+-                        failure = VERIFY_ERROR_GENERIC;
+-                        break;
+-                    }
+-                }  else if (calledMethod->clazz != thisClass) {
++                /*
++                 * Must be in the same class or in a superclass.  Compilers for
++                 * newer versions drop constructors that only call the one of
++                 * the superclass, and then call that one on the new instance
++                 * directly, so this is not limited to "this" in <init>.
++                 */
++                if (!dvmIsSubClass(thisClass, calledMethod->clazz)) {
+                     LOG_VFY("VFY: invoke-direct <init> must be on current "
+                             "class or super");
+                     failure = VERIFY_ERROR_GENERIC;
+@@ -5508,7 +5568,7 @@ sput_1nr_common:
+                 if (!VERIFY_OK(failure))
+                     break;
+             }
+-            returnType = getMethodReturnType(calledMethod);
++            returnType = getInvokeResultType(calledMethod);
+             setResultRegisterType(workLine, insnRegCount, returnType);
+             justSetResult = true;
+         }
+@@ -5529,7 +5589,7 @@ sput_1nr_common:
+             if (!VERIFY_OK(failure))
+                 break;
+ 
+-            returnType = getMethodReturnType(calledMethod);
++            returnType = getInvokeResultType(calledMethod);
+             setResultRegisterType(workLine, insnRegCount, returnType);
+             justSetResult = true;
+         }
+@@ -5595,7 +5655,7 @@ sput_1nr_common:
+              * concrete method.  However, all of the type information is
+              * in the abstract method, so we're good.
+              */
+-            returnType = getMethodReturnType(absMethod);
++            returnType = getInvokeResultType(absMethod);
+             setResultRegisterType(workLine, insnRegCount, returnType);
+             justSetResult = true;
+         }
+diff --git a/vm/analysis/Optimize.cpp b/vm/analysis/Optimize.cpp
+index ccef01ef3..9af7c54c2 100644
+--- a/vm/analysis/Optimize.cpp
++++ b/vm/analysis/Optimize.cpp
+@@ -904,7 +904,8 @@ Method* dvmOptResolveMethod(ClassObject* referrer, u4 methodIdx,
+             /* method is part of an interface; this is wrong method for that */
+             LOGW("DexOpt: method is in an interface");
+             if (pFailure != NULL)
+-                *pFailure = VERIFY_ERROR_GENERIC;
++                *pFailure = (methodType == METHOD_STATIC) ?
++                    VERIFY_ERROR_NO_METHOD : VERIFY_ERROR_GENERIC;
+             return NULL;
+         }
+ 

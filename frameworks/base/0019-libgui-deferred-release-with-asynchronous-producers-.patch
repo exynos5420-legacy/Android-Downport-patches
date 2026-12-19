@@ -1,7 +1,8 @@
 From 365287a7c756f0f40d7c2c46938951f4867678ed Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 23:45:38 +0100
-Subject: [PATCH] libgui: deferred release with asynchronous producers (video)
+Subject: [PATCH 19/21] libgui: deferred release with asynchronous producers
+ (video)
 
 - dequeueBuffer: an asynchronous producer (OMX video decoder) failed with
   'no available buffer slots' when the only spare buffer was held back

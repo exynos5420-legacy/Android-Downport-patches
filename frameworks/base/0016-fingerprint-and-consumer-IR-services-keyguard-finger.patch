@@ -1,7 +1,7 @@
 From a4bd4179bcd971739a4b78622cb6c8ca0db0f2e0 Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 21:34:55 +0100
-Subject: [PATCH 16/17] fingerprint and consumer IR services, keyguard
+Subject: [PATCH 16/21] fingerprint and consumer IR services, keyguard
  fingerprint unlock (from GB)
 
 - FingerprintManager/FingerprintService (6.0 API backport) with JNI,

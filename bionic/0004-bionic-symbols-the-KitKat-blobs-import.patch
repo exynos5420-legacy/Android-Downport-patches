@@ -1,7 +1,7 @@
 From 1212b393cb0b349846a2eae8f6d98907b0ce51f1 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 07:01:33 +0100
-Subject: [PATCH 4/5] bionic: symbols the KitKat blobs import
+Subject: [PATCH 4/7] bionic: symbols the KitKat blobs import
 
 libm: __isnanf/__isnan aliases (gpsd). libc: out-of-line abs/labs/llabs
 (libGLES_mali) and the __aeabi_lasr/llsl/llsr libgcc helpers.

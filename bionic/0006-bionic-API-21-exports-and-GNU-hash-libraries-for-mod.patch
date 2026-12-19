@@ -1,0 +1,1722 @@
+From 6213e59fed2b26568fa569b4669bd5a01e11690d Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Thu, 17 Dec 2026 15:55:12 +0100
+Subject: [PATCH 6/7] bionic: API 21 exports and GNU hash libraries for modern
+ NDK code
+
+Adds the libc, libm and stdio/wchar functions that libraries built with
+current NDKs import, and lets the linker load libraries that only have
+a GNU hash table.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: Ieb5c33bbff968faa2834d305e4bdeeb4d177724e
+---
+ libc/Android.mk            |   8 +
+ libc/bionic/api21_compat.c | 710 +++++++++++++++++++++++++++++++++++++
+ libc/bionic/pthread.c      |  68 +++-
+ libc/include/pthread.h     |   4 +-
+ libc/stdio/api21_stdio.c   |  69 ++++
+ libc/stdlib/locale.c       |   7 +-
+ libc/stdlib/wchar.c        |  82 -----
+ libc/wchar/api21_wchar.c   | 275 ++++++++++++++
+ libdl/libdl.c              |   3 +-
+ libm/Android.mk            |   5 +
+ libm/api21_math.c          |  92 +++++
+ linker/dlfcn.c             |  18 +-
+ linker/linker.c            |  63 +++-
+ linker/linker.h            |   9 +-
+ 14 files changed, 1313 insertions(+), 100 deletions(-)
+ create mode 100644 libc/bionic/api21_compat.c
+ create mode 100644 libc/stdio/api21_stdio.c
+ create mode 100644 libc/wchar/api21_wchar.c
+ create mode 100644 libm/api21_math.c
+
+diff --git a/libc/Android.mk b/libc/Android.mk
+index b6b6d489..8ba1b50c 100644
+--- a/libc/Android.mk
++++ b/libc/Android.mk
+@@ -205,6 +205,8 @@ libc_common_src_files := \
+ 	string/strtok.c \
+ 	string/strtotimeval.c \
+ 	string/strxfrm.c \
++	stdio/api21_stdio.c \
++	wchar/api21_wchar.c \
+ 	wchar/wcpcpy.c \
+ 	wchar/wcpncpy.c \
+ 	wchar/wcscasecmp.c \
+@@ -737,6 +739,12 @@ LOCAL_SRC_FILES := \
+ 	bionic/malloc_debug_common.c \
+ 	bionic/libc_init_dynamic.c
+ 
++# What apps built against newer NDKs import. Not in libc.a, where some of it
++# would clash with the libm.a copies.
++ifeq ($(TARGET_ARCH),arm)
++LOCAL_SRC_FILES += bionic/api21_compat.c
++endif
++
+ LOCAL_MODULE:= libc
+ 
+ # WARNING: The only library libc.so should depend on is libdl.so!  If you add other libraries,
+diff --git a/libc/bionic/api21_compat.c b/libc/bionic/api21_compat.c
+new file mode 100644
+index 00000000..bac2e5c7
+--- /dev/null
++++ b/libc/bionic/api21_compat.c
+@@ -0,0 +1,710 @@
++/*
++ * Copyright (C) 2008 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++/*
++ * Entry points that native code built against the API 21 NDK imports from
++ * libc.so and that ICS either only has as header inlines or not at all.
++ *
++ * The libc headers are deliberately not included for functions that they
++ * define inline; everything needed is declared here.
++ */
++#include <stddef.h>
++#include <stdarg.h>
++#include <stdint.h>
++#include <errno.h>
++#include <time.h>
++#include <elf.h>
++#include <sys/types.h>
++
++extern int syscall(int number, ...);
++extern void *malloc(size_t);
++extern void *realloc(void *, size_t);
++extern void free(void *);
++extern size_t strlen(const char *);
++extern void *memcpy(void *, const void *, size_t);
++extern void *memset(void *, int, size_t);
++extern double strtod(const char *, char **);
++extern long lrand48(void);
++extern void srand48(long);
++extern int vsnprintf(char *, size_t, const char *, va_list);
++extern int vasprintf(char **, const char *, va_list);
++extern ssize_t write(int, const void *, size_t);
++extern int ioctl(int, int, ...);
++extern int open(const char *, int, ...);
++extern int close(int);
++extern ssize_t read(int, void *, size_t);
++extern int clock_gettime(clockid_t, struct timespec *);
++extern void abort(void);
++
++/* Same signature apart from trailing arguments that can be ignored. */
++#define THUNK(name, target)                         \
++    __asm__(".text\n.align 2\n.arm\n"               \
++            ".globl " #name "\n"                    \
++            ".type " #name ", #function\n"          \
++            #name ": b " #target "(PLT)\n"          \
++            ".size " #name ", .-" #name "\n")
++
++/* struct stat/dirent/statfs already have the 64-bit layout on 32-bit ARM */
++THUNK(stat64, stat);
++THUNK(lstat64, lstat);
++THUNK(fstat64, fstat);
++THUNK(fstatat64, fstatat);
++THUNK(statfs64, statfs);
++THUNK(fstatfs64, fstatfs);
++THUNK(readdir64, readdir);
++THUNK(readdir64_r, readdir_r);
++THUNK(scandir64, scandir);
++THUNK(alphasort64, alphasort);
++THUNK(mkstemp64, mkstemp);
++
++/* Bionic only has the C locale, so the *_l variants drop their locale. */
++THUNK(isalnum_l, isalnum);   THUNK(isalpha_l, isalpha);
++THUNK(isblank_l, isblank);   THUNK(iscntrl_l, iscntrl);
++THUNK(isdigit_l, isdigit);   THUNK(isgraph_l, isgraph);
++THUNK(islower_l, islower);   THUNK(isprint_l, isprint);
++THUNK(ispunct_l, ispunct);   THUNK(isspace_l, isspace);
++THUNK(isupper_l, isupper);   THUNK(isxdigit_l, isxdigit);
++THUNK(tolower_l, tolower);   THUNK(toupper_l, toupper);
++THUNK(iswalnum_l, iswalnum); THUNK(iswalpha_l, iswalpha);
++THUNK(iswcntrl_l, iswcntrl); THUNK(iswdigit_l, iswdigit);
++THUNK(iswgraph_l, iswgraph); THUNK(iswlower_l, iswlower);
++THUNK(iswprint_l, iswprint); THUNK(iswpunct_l, iswpunct);
++THUNK(iswspace_l, iswspace); THUNK(iswupper_l, iswupper);
++THUNK(iswxdigit_l, iswxdigit); THUNK(iswctype_l, iswctype);
++THUNK(towlower_l, towlower); THUNK(towupper_l, towupper);
++THUNK(wctype_l, wctype);
++THUNK(strcoll_l, strcoll);   THUNK(strxfrm_l, strxfrm);
++THUNK(wcscoll_l, wcscoll);   THUNK(wcsxfrm_l, wcsxfrm);
++THUNK(strftime_l, strftime);
++THUNK(strtoll_l, strtoll);   THUNK(strtoull_l, strtoull);
++THUNK(strcasecmp_l, strcasecmp); THUNK(strncasecmp_l, strncasecmp);
++/* long double is double on 32-bit ARM */
++THUNK(strtold, strtod);      THUNK(strtold_l, strtod);
++
++/* ---- header inlines that became functions ---- */
++float strtof(const char *s, char **end) { return (float) strtod(s, end); }
++double atof(const char *s) { return strtod(s, NULL); }
++int rand(void) { return (int) lrand48(); }
++void srand(unsigned seed) { srand48((long) seed); }
++long random(void) { return lrand48(); }
++void srandom(unsigned seed) { srand48((long) seed); }
++int rand_r(unsigned *seed)
++{
++    *seed = *seed * 1103515245u + 12345u;
++    return (int) (*seed & 0x7fffffff);
++}
++int getpagesize(void) { return 4096; }
++uint32_t htonl(uint32_t x) { return __builtin_bswap32(x); }
++uint32_t ntohl(uint32_t x) { return __builtin_bswap32(x); }
++uint16_t htons(uint16_t x) { return (uint16_t) ((x << 8) | (x >> 8)); }
++uint16_t ntohs(uint16_t x) { return (uint16_t) ((x << 8) | (x >> 8)); }
++intmax_t imaxabs(intmax_t v) { return v < 0 ? -v : v; }
++
++extern void _exit(int) __attribute__((noreturn));
++void _Exit(int status) __attribute__((noreturn));
++void _Exit(int status) { _exit(status); }
++
++typedef void (*sig_handler)(int);
++extern sig_handler bsd_signal(int, sig_handler);
++sig_handler signal(int sig, sig_handler handler) { return bsd_signal(sig, handler); }
++
++/* sigset_t is a single 32-bit word in the 32-bit ABI */
++static int sig_op(unsigned long *set, int sig)
++{
++    if (set == NULL || sig < 1 || sig > 32) {
++        errno = EINVAL;
++        return -1;
++    }
++    return 0;
++}
++int sigemptyset(unsigned long *set) { *set = 0; return 0; }
++int sigfillset(unsigned long *set) { *set = ~0UL; return 0; }
++int sigaddset(unsigned long *set, int sig)
++{
++    if (sig_op(set, sig)) return -1;
++    *set |= 1UL << (sig - 1);
++    return 0;
++}
++int sigdelset(unsigned long *set, int sig)
++{
++    if (sig_op(set, sig)) return -1;
++    *set &= ~(1UL << (sig - 1));
++    return 0;
++}
++int sigismember(const unsigned long *set, int sig)
++{
++    if (sig_op((unsigned long *) set, sig)) return -1;
++    return (int) ((*set >> (sig - 1)) & 1);
++}
++
++/* ---- floating point classification ---- */
++#define FP_INF 1
++#define FP_NAN_ 2
++#define FP_NORM 4
++#define FP_SUBNORM 8
++#define FP_ZERO_ 0x10
++int __fpclassifyd(double d)
++{
++    union { double d; uint64_t u; } v;
++    unsigned e;
++    uint64_t m;
++    v.d = d;
++    e = (unsigned) (v.u >> 52) & 0x7ff;
++    m = v.u & 0xfffffffffffffULL;
++    if (e == 0) return m ? FP_SUBNORM : FP_ZERO_;
++    if (e == 0x7ff) return m ? FP_NAN_ : FP_INF;
++    return FP_NORM;
++}
++int __fpclassifyf(float f)
++{
++    union { float f; uint32_t u; } v;
++    unsigned e, m;
++    v.f = f;
++    e = (v.u >> 23) & 0xff;
++    m = v.u & 0x7fffff;
++    if (e == 0) return m ? FP_SUBNORM : FP_ZERO_;
++    if (e == 0xff) return m ? FP_NAN_ : FP_INF;
++    return FP_NORM;
++}
++int __isfinite(double d) { int c = __fpclassifyd(d); return c != FP_INF && c != FP_NAN_; }
++int __isfinitef(float f) { int c = __fpclassifyf(f); return c != FP_INF && c != FP_NAN_; }
++int __isinf(double d) { return __fpclassifyd(d) == FP_INF; }
++int __isinff(float f) { return __fpclassifyf(f) == FP_INF; }
++int __isnan(double d) { return __fpclassifyd(d) == FP_NAN_; }
++int __isnanf(float f) { return __fpclassifyf(f) == FP_NAN_; }
++int __isnormal(double d) { return __fpclassifyd(d) == FP_NORM; }
++int __isnormalf(float f) { return __fpclassifyf(f) == FP_NORM; }
++THUNK(__fpclassify, __fpclassifyd); THUNK(__fpclassifyl, __fpclassifyd);
++THUNK(__isfinitel, __isfinite); THUNK(isfinite, __isfinite);
++THUNK(isfinitef, __isfinitef);  THUNK(isfinitel, __isfinite);
++THUNK(__isinfl, __isinf); THUNK(isinf, __isinf);
++THUNK(isinff, __isinff);  THUNK(isinfl, __isinf);
++THUNK(__isnanl, __isnan); THUNK(isnan, __isnan);
++THUNK(isnanf, __isnanf);  THUNK(isnanl, __isnan);
++THUNK(__isnormall, __isnormal); THUNK(isnormal, __isnormal);
++THUNK(isnormalf, __isnormalf);  THUNK(isnormall, __isnormal);
++
++/* ---- strings ---- */
++char *stpcpy(char *dst, const char *src)
++{
++    while ((*dst = *src++) != 0) dst++;
++    return dst;
++}
++char *stpncpy(char *dst, const char *src, size_t n)
++{
++    char *end;
++    while (n && *src) { *dst++ = *src++; n--; }
++    end = dst;
++    while (n--) *dst++ = 0;
++    return end;
++}
++void *mempcpy(void *dst, const void *src, size_t n) { return (char *) memcpy(dst, src, n) + n; }
++char *__stpcpy_chk(char *dst, const char *src, size_t room)
++{
++    if (strlen(src) + 1 > room) abort();
++    return stpcpy(dst, src);
++}
++char *__stpncpy_chk(char *dst, const char *src, size_t n, size_t room)
++{
++    if (n > room) abort();
++    return stpncpy(dst, src, n);
++}
++
++/* ---- system calls; numbers are for ARM EABI ---- */
++#define LO(x) ((uint32_t) (uint64_t) (x))
++#define HI(x) ((uint32_t) ((uint64_t) (x) >> 32))
++#define O_LARGEFILE_ 0400000
++#define O_CREAT_ 0100
++#define KSIGSET 8
++
++int open64(const char *path, int flags, ...)
++{
++    int mode = 0;
++    if (flags & O_CREAT_) {
++        va_list ap;
++        va_start(ap, flags); mode = va_arg(ap, int); va_end(ap);
++    }
++    return open(path, flags | O_LARGEFILE_, mode);
++}
++int openat64(int dir, const char *path, int flags, ...)
++{
++    int mode = 0;
++    if (flags & O_CREAT_) {
++        va_list ap;
++        va_start(ap, flags); mode = va_arg(ap, int); va_end(ap);
++    }
++    return syscall(322, dir, path, flags | O_LARGEFILE_, mode);
++}
++int creat64(const char *path, int mode) { return open(path, 01 | O_CREAT_ | 01000 | O_LARGEFILE_, mode); }
++void *mmap64(void *addr, size_t len, int prot, int flags, int fd, int64_t off)
++{
++    if (off & 4095) { errno = EINVAL; return (void *) -1; }
++    return (void *) syscall(192, addr, len, prot, flags, fd, (uint32_t) (off >> 12));
++}
++int truncate64(const char *path, int64_t len) { return syscall(193, path, 0, LO(len), HI(len)); }
++ssize_t sendfile64(int out, int in, int64_t *off, size_t n) { return syscall(239, out, in, off, n); }
++int fallocate64(int fd, int mode, int64_t off, int64_t len)
++{ return syscall(352, fd, mode, LO(off), HI(off), LO(len), HI(len)); }
++int fallocate(int fd, int mode, long off, long len) { return fallocate64(fd, mode, off, len); }
++int posix_fallocate64(int fd, int64_t off, int64_t len)
++{
++    int saved = errno, res = fallocate64(fd, 0, off, len) ? errno : 0;
++    errno = saved;
++    return res;
++}
++int posix_fallocate(int fd, long off, long len) { return posix_fallocate64(fd, off, len); }
++int posix_fadvise64(int fd, int64_t off, int64_t len, int advice)
++{
++    int saved = errno;
++    int res = syscall(270, fd, advice, LO(off), HI(off), LO(len), HI(len)) ? errno : 0;
++    errno = saved;
++    return res;
++}
++int posix_fadvise(int fd, long off, long len, int advice) { return posix_fadvise64(fd, off, len, advice); }
++ssize_t readahead(int fd, int64_t off, size_t n) { return syscall(225, fd, 0, LO(off), HI(off), n); }
++
++int accept4(int fd, void *addr, void *len, int flags) { return syscall(366, fd, addr, len, flags); }
++int epoll_create1(int flags) { return syscall(357, flags); }
++int dup3(int from, int to, int flags) { return syscall(358, from, to, flags); }
++int inotify_init1(int flags) { return syscall(360, flags); }
++int timerfd_create(int clock, int flags) { return syscall(350, clock, flags); }
++int timerfd_settime(int fd, int flags, const void *v, void *old) { return syscall(353, fd, flags, v, old); }
++int timerfd_gettime(int fd, void *v) { return syscall(354, fd, v); }
++int tgkill(int tgid, int tid, int sig) { return syscall(268, tgid, tid, sig); }
++int getsid(int pid) { return syscall(147, pid); }
++int wait4(int pid, int *status, int options, void *usage) { return syscall(114, pid, status, options, usage); }
++int setns(int fd, int type) { return syscall(375, fd, type); }
++int setfsuid(unsigned id) { return syscall(215, id); }
++int setfsgid(unsigned id) { return syscall(216, id); }
++int mlockall(int flags) { return syscall(152, flags); }
++int munlockall(void) { return syscall(153); }
++int swapon(const char *path, int flags) { return syscall(87, path, flags); }
++int swapoff(const char *path) { return syscall(115, path); }
++int mknodat(int dir, const char *path, unsigned mode, unsigned dev) { return syscall(324, dir, path, mode, dev); }
++int mkfifo(const char *path, unsigned mode) { return mknodat(-100, path, (mode & 07777) | 0010000, 0); }
++int linkat(int a, const char *from, int b, const char *to, int flags) { return syscall(330, a, from, b, to, flags); }
++int symlinkat(const char *target, int dir, const char *path) { return syscall(331, target, dir, path); }
++ssize_t readlinkat(int dir, const char *path, char *buf, size_t n) { return syscall(332, dir, path, buf, n); }
++int faccessat(int dir, const char *path, int mode, int flags)
++{
++    /* the kernel call has no flags argument */
++    if (flags) { errno = EINVAL; return -1; }
++    return syscall(334, dir, path, mode);
++}
++int futimens(int fd, const struct timespec ts[2]) { return syscall(348, fd, NULL, ts, 0); }
++ssize_t splice(int in, int64_t *oi, int out, int64_t *oo, size_t n, unsigned fl) { return syscall(340, in, oi, out, oo, n, fl); }
++ssize_t tee(int in, int out, size_t n, unsigned fl) { return syscall(342, in, out, n, fl); }
++ssize_t vmsplice(int fd, const void *iov, size_t n, unsigned fl) { return syscall(343, fd, iov, n, fl); }
++int recvmmsg(int fd, void *v, unsigned n, unsigned fl, const void *t) { return syscall(365, fd, v, n, fl, t); }
++int sendmmsg(int fd, const void *v, unsigned n, unsigned fl) { return syscall(374, fd, v, n, fl); }
++int setxattr(const char *p, const char *n, const void *v, size_t s, int f) { return syscall(226, p, n, v, s, f); }
++int lsetxattr(const char *p, const char *n, const void *v, size_t s, int f) { return syscall(227, p, n, v, s, f); }
++int fsetxattr(int fd, const char *n, const void *v, size_t s, int f) { return syscall(228, fd, n, v, s, f); }
++ssize_t getxattr(const char *p, const char *n, void *v, size_t s) { return syscall(229, p, n, v, s); }
++ssize_t lgetxattr(const char *p, const char *n, void *v, size_t s) { return syscall(230, p, n, v, s); }
++ssize_t fgetxattr(int fd, const char *n, void *v, size_t s) { return syscall(231, fd, n, v, s); }
++ssize_t listxattr(const char *p, char *l, size_t s) { return syscall(232, p, l, s); }
++ssize_t llistxattr(const char *p, char *l, size_t s) { return syscall(233, p, l, s); }
++ssize_t flistxattr(int fd, char *l, size_t s) { return syscall(234, fd, l, s); }
++int removexattr(const char *p, const char *n) { return syscall(235, p, n); }
++int lremovexattr(const char *p, const char *n) { return syscall(236, p, n); }
++int fremovexattr(int fd, const char *n) { return syscall(237, fd, n); }
++
++int prlimit64(int pid, int res, const void *new_limit, void *old_limit)
++{ return syscall(369, pid, res, new_limit, old_limit); }
++int getrlimit64(int res, void *limit) { return prlimit64(0, res, NULL, limit); }
++int setrlimit64(int res, const void *limit) { return prlimit64(0, res, limit, NULL); }
++
++/* The kernel wants 64-bit signal sets. */
++static const uint32_t *ksigset(uint32_t k[2], const unsigned long *set)
++{
++    if (set == NULL) return NULL;
++    k[0] = *set; k[1] = 0;
++    return k;
++}
++int ppoll(void *fds, unsigned n, const struct timespec *timeout, const unsigned long *set)
++{
++    uint32_t k[2];
++    struct timespec ts, *tp = NULL;
++    if (timeout) { ts = *timeout; tp = &ts; }   /* the kernel updates it */
++    return syscall(336, fds, n, tp, ksigset(k, set), KSIGSET);
++}
++int epoll_pwait(int fd, void *events, int max, int timeout, const unsigned long *set)
++{
++    uint32_t k[2];
++    return syscall(346, fd, events, max, timeout, ksigset(k, set), KSIGSET);
++}
++int signalfd(int fd, const unsigned long *set, int flags)
++{
++    uint32_t k[2];
++    return syscall(355, fd, ksigset(k, set), KSIGSET, flags);
++}
++
++/* ---- statvfs, built from statfs64 ---- */
++struct kstatfs64 {
++    uint32_t type, bsize;
++    uint64_t blocks, bfree, bavail, files, ffree;
++    int32_t fsid[2];
++    uint32_t namelen, frsize, flags, spare[4];
++} __attribute__((packed, aligned(4)));
++struct statvfs_ {
++    unsigned long f_bsize, f_frsize;
++    uint32_t f_blocks, f_bfree, f_bavail, f_files, f_ffree, f_favail;
++    unsigned long f_fsid, f_flag, f_namemax;
++};
++struct statvfs64_ {
++    unsigned long f_bsize, f_frsize;
++    uint64_t f_blocks, f_bfree, f_bavail, f_files, f_ffree, f_favail;
++    unsigned long f_fsid, f_flag, f_namemax;
++};
++#define FILL(out, k) do { \
++    (out)->f_bsize = (k).bsize; \
++    (out)->f_frsize = (k).frsize ? (k).frsize : (k).bsize; \
++    (out)->f_blocks = (k).blocks; (out)->f_bfree = (k).bfree; \
++    (out)->f_bavail = (k).bavail; (out)->f_files = (k).files; \
++    (out)->f_ffree = (k).ffree; (out)->f_favail = (k).ffree; \
++    (out)->f_fsid = (k).fsid[0]; (out)->f_flag = (k).flags & ~0x20u; \
++    (out)->f_namemax = (k).namelen; } while (0)
++#define STATVFS(name, type, nr, argtype) \
++int name(argtype what, type *out) \
++{ \
++    struct kstatfs64 k; \
++    int res = syscall(nr, what, sizeof(k), &k); \
++    if (res == 0) FILL(out, k); \
++    return res; \
++}
++STATVFS(statvfs, struct statvfs_, 266, const char *)
++STATVFS(statvfs64, struct statvfs64_, 266, const char *)
++STATVFS(fstatvfs, struct statvfs_, 267, int)
++STATVFS(fstatvfs64, struct statvfs64_, 267, int)
++
++/* ---- termios ---- */
++struct ktermios { unsigned iflag, oflag, cflag, lflag; unsigned char line, cc[19]; };
++#define CBAUD_ 0010017
++int tcgetattr(int fd, struct ktermios *t) { return ioctl(fd, 0x5401, t); }
++int tcsetattr(int fd, int how, const struct ktermios *t)
++{
++    if (how < 0 || how > 2) { errno = EINVAL; return -1; }
++    return ioctl(fd, 0x5402 + how, t);
++}
++int tcsendbreak(int fd, int d) { return ioctl(fd, 0x5425, d); }
++int tcdrain(int fd) { return ioctl(fd, 0x5409, 1); }
++int tcflow(int fd, int a) { return ioctl(fd, 0x540A, a); }
++int tcflush(int fd, int q) { return ioctl(fd, 0x540B, q); }
++int tcgetsid(int fd) { int sid; return ioctl(fd, 0x5429, &sid) ? -1 : sid; }
++unsigned cfgetispeed(const struct ktermios *t) { return t->cflag & CBAUD_; }
++unsigned cfgetospeed(const struct ktermios *t) { return t->cflag & CBAUD_; }
++int cfsetspeed(struct ktermios *t, unsigned s)
++{
++    if (s & ~CBAUD_) { errno = EINVAL; return -1; }
++    t->cflag = (t->cflag & ~CBAUD_) | s;
++    return 0;
++}
++int cfsetispeed(struct ktermios *t, unsigned s) { return cfsetspeed(t, s); }
++int cfsetospeed(struct ktermios *t, unsigned s) { return cfsetspeed(t, s); }
++void cfmakeraw(struct ktermios *t)
++{
++    t->iflag &= ~(01u | 02u | 010u | 040u | 0100u | 0200u | 0400u | 02000u);
++    t->oflag &= ~01u;
++    t->lflag &= ~(010u | 0100u | 02u | 01u | 0100000u);
++    t->cflag = (t->cflag & ~(060u | 0400u)) | 060u;
++}
++
++/* ---- misc ---- */
++int vdprintf(int fd, const char *fmt, va_list ap)
++{
++    char *s = NULL;
++    int n = vasprintf(&s, fmt, ap), done = 0;
++    while (done < n) {
++        ssize_t w = write(fd, s + done, n - done);
++        if (w < 0 && errno == EINTR) continue;
++        if (w < 0) { n = -1; break; }
++        done += w;
++    }
++    free(s);
++    return n;
++}
++int dprintf(int fd, const char *fmt, ...)
++{
++    va_list ap;
++    int n;
++    va_start(ap, fmt); n = vdprintf(fd, fmt, ap); va_end(ap);
++    return n;
++}
++
++unsigned long getauxval(unsigned long type)
++{
++    /* The auxv is constant for the life of the process. */
++    uint32_t v[2];
++    int saved = errno, fd = open("/proc/self/auxv", 02000000, 0);
++    unsigned long res = 0;
++    if (fd >= 0) {
++        while (read(fd, v, sizeof(v)) == sizeof(v) && v[0] != 0)
++            if (v[0] == type) { res = v[1]; break; }
++        close(fd);
++    }
++    errno = saved;
++    return res;
++}
++
++extern const char *__progname;
++const char *getprogname(void) { return __progname; }
++void setprogname(const char *name) { __progname = name; }
++
++void android_set_abort_message(const char *msg) { (void) msg; }
++
++extern int __cxa_atexit(void (*)(void *), void *, void *);
++
++/* quick_exit: handlers run in reverse order, without atexit ones */
++static void (*quick[32])(void);
++static int nquick;
++int at_quick_exit(void (*f)(void))
++{
++    int i = __sync_fetch_and_add(&nquick, 1);
++    if (i >= 32) { __sync_fetch_and_sub(&nquick, 1); return -1; }
++    quick[i] = f;
++    return 0;
++}
++void quick_exit(int status)
++{
++    while (nquick > 0) { void (*f)(void) = quick[--nquick]; if (f) f(); }
++    _exit(status);
++}
++
++/* ---- locale: "C" and UTF-8 names only ---- */
++static struct {
++    char *decimal_point, *thousands_sep, *grouping, *int_curr_symbol,
++         *currency_symbol, *mon_decimal_point, *mon_thousands_sep,
++         *mon_grouping, *positive_sign, *negative_sign;
++    char rest[14];
++} c_lconv = { ".", "", "", "", "", "", "", "", "", "",
++  { 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127 } };
++void *localeconv(void) { return &c_lconv; }
++
++static int c_locale_object;
++#define LC_GLOBAL ((void *) -1L)
++extern int strcmp(const char *, const char *);
++extern char *strstr(const char *, const char *);
++void *newlocale(int mask, const char *name, void *base)
++{
++    (void) mask; (void) base;
++    if (name == NULL) { errno = EINVAL; return NULL; }
++    if (*name && strcmp(name, "C") && strcmp(name, "POSIX") && !strstr(name, "UTF-8")) {
++        errno = ENOENT;
++        return NULL;
++    }
++    return &c_locale_object;
++}
++void *duplocale(void *l) { return l == LC_GLOBAL ? &c_locale_object : l; }
++void freelocale(void *l) { (void) l; }
++void *uselocale(void *l) { (void) l; return LC_GLOBAL; }
++size_t __ctype_get_mb_cur_max(void) { return 4; }
++
++/* ---- search.h ---- */
++typedef int (*cmp_fn)(const void *, const void *);
++void *lfind(const void *key, const void *base, size_t *n, size_t w, cmp_fn cmp)
++{
++    const char *p = base;
++    size_t i;
++    for (i = 0; i < *n; i++, p += w)
++        if (cmp(key, p) == 0) return (void *) p;
++    return NULL;
++}
++void *lsearch(const void *key, void *base, size_t *n, size_t w, cmp_fn cmp)
++{
++    void *p = lfind(key, base, n, w, cmp);
++    if (p == NULL) { p = (char *) base + *n * w; memcpy(p, key, w); (*n)++; }
++    return p;
++}
++struct tnode { const void *key; struct tnode *l, *r; };
++void *tfind(const void *key, void *const *rootp, cmp_fn cmp)
++{
++    struct tnode *n = rootp ? *(struct tnode *const *) rootp : NULL;
++    while (n) {
++        int c = cmp(key, n->key);
++        if (c == 0) break;
++        n = c < 0 ? n->l : n->r;
++    }
++    return n;
++}
++void *tsearch(const void *key, void **rootp, cmp_fn cmp)
++{
++    struct tnode **p = (struct tnode **) rootp;
++    if (p == NULL) return NULL;
++    while (*p) {
++        int c = cmp(key, (*p)->key);
++        if (c == 0) return *p;
++        p = c < 0 ? &(*p)->l : &(*p)->r;
++    }
++    if ((*p = malloc(sizeof(**p))) != NULL) {
++        (*p)->key = key;
++        (*p)->l = (*p)->r = NULL;
++    }
++    return *p;
++}
++void *tdelete(const void *key, void **rootp, cmp_fn cmp)
++{
++    struct tnode **p = (struct tnode **) rootp, *n, *parent;
++    int c;
++    if (p == NULL || *p == NULL) return NULL;
++    parent = *p;                /* unspecified, non-NULL for the root */
++    while ((c = cmp(key, (*p)->key)) != 0) {
++        parent = *p;
++        p = c < 0 ? &(*p)->l : &(*p)->r;
++        if (*p == NULL) return NULL;
++    }
++    n = *p;
++    if (n->l == NULL) *p = n->r;
++    else if (n->r == NULL) *p = n->l;
++    else {
++        struct tnode **q = &n->r, *s;
++        while ((*q)->l) q = &(*q)->l;
++        s = *q;
++        *q = s->r;
++        s->l = n->l;
++        s->r = n->r;
++        *p = s;
++    }
++    free(n);
++    return parent;
++}
++void tdestroy(void *root, void (*free_key)(void *))
++{
++    struct tnode *n = root;
++    if (n == NULL) return;
++    tdestroy(n->l, free_key);
++    tdestroy(n->r, free_key);
++    if (free_key) free_key((void *) n->key);
++    free(n);
++}
++static void walk(const struct tnode *n, void (*f)(const void *, int, int), int level)
++{
++    if (n->l == NULL && n->r == NULL) { f(n, 3, level); return; }
++    f(n, 0, level);
++    if (n->l) walk(n->l, f, level + 1);
++    f(n, 1, level);
++    if (n->r) walk(n->r, f, level + 1);
++    f(n, 2, level);
++}
++void twalk(const void *root, void (*f)(const void *, int, int)) { if (root && f) walk(root, f, 0); }
++
++/* ---- fortify entry points ---- */
++extern ssize_t recvfrom(int, void *, size_t, int, void *, void *);
++extern char *fgets(char *, int, void *);
++int __openat_2(int dir, const char *path, int flags)
++{
++    if (flags & O_CREAT_) abort();      /* needs a mode */
++    return syscall(322, dir, path, flags, 0);
++}
++ssize_t __read_chk(int fd, void *buf, size_t n, size_t room)
++{
++    if (n > room) abort();
++    return read(fd, buf, n);
++}
++ssize_t __recvfrom_chk(int fd, void *buf, size_t n, size_t room, int fl, void *addr, void *len)
++{
++    if (n > room) abort();
++    return recvfrom(fd, buf, n, fl, addr, len);
++}
++char *__fgets_chk(char *buf, int n, void *fp, size_t room)
++{
++    if (n < 0 || (size_t) n > room) abort();
++    return fgets(buf, n, fp);
++}
++/* The _chk2 forms also check that the source is readable that far. */
++static void check_src(const char *src, size_t n, size_t src_room)
++{
++    size_t i;
++    for (i = 0; i < n; i++) {
++        if (i >= src_room) abort();
++        if (src[i] == 0) break;
++    }
++}
++extern char *strncpy(char *, const char *, size_t);
++char *__strncpy_chk2(char *d, const char *s, size_t n, size_t droom, size_t sroom)
++{
++    if (n > droom) abort();
++    check_src(s, n, sroom);
++    return strncpy(d, s, n);
++}
++char *__stpncpy_chk2(char *d, const char *s, size_t n, size_t droom, size_t sroom)
++{
++    if (n > droom) abort();
++    check_src(s, n, sroom);
++    return stpncpy(d, s, n);
++}
++#define FD_CHECK(fd, room) \
++    do { if ((fd) < 0 || (fd) >= 1024 || (room) < 128) abort(); } while (0)
++void __FD_SET_chk(int fd, uint32_t *set, size_t room) { FD_CHECK(fd, room); set[fd / 32] |= 1u << (fd % 32); }
++void __FD_CLR_chk(int fd, uint32_t *set, size_t room) { FD_CHECK(fd, room); set[fd / 32] &= ~(1u << (fd % 32)); }
++int __FD_ISSET_chk(int fd, const uint32_t *set, size_t room) { FD_CHECK(fd, room); return (set[fd / 32] >> (fd % 32)) & 1; }
++
++struct msghdr_ { void *name; int namelen; void *iov; size_t iovlen; void *control; size_t controllen; unsigned flags; };
++struct cmsghdr_ { size_t len; int level, type; };
++struct cmsghdr_ *__cmsg_nxthdr(struct msghdr_ *m, struct cmsghdr_ *c)
++{
++    struct cmsghdr_ *n = (struct cmsghdr_ *) ((char *) c + ((c->len + 3) & ~3u));
++    size_t used = (char *) (n + 1) - (char *) m->control;
++    return used > m->controllen ? NULL : n;
++}
++
++int __libc_current_sigrtmin(void) { return 35; }
++int __libc_current_sigrtmax(void) { return 64; }
++
++extern int execve(const char *, char *const[], char *const[]);
++extern char *getenv(const char *);
++extern char *strchr(const char *, int);
++int execvpe(const char *file, char *const argv[], char *const envp[])
++{
++    const char *path = getenv("PATH");
++    char buf[4096];
++    size_t flen = strlen(file);
++    int denied = 0;
++
++    if (flen == 0) { errno = ENOENT; return -1; }
++    if (strchr(file, '/')) return execve(file, argv, envp);
++    if (path == NULL) path = "/system/bin:/system/xbin";
++    while (path) {
++        const char *next = strchr(path, ':');
++        size_t n = next ? (size_t) (next - path) : strlen(path);
++        if (n + flen + 2 <= sizeof(buf)) {
++            size_t pos = n;
++            memcpy(buf, path, n);
++            if (n) buf[pos++] = '/';
++            memcpy(buf + pos, file, flen + 1);
++            execve(buf, argv, envp);
++            if (errno == EACCES) denied = 1;
++            else if (errno != ENOENT && errno != ENOTDIR) return -1;
++        }
++        path = next ? next + 1 : NULL;
++    }
++    errno = denied ? EACCES : ENOENT;
++    return -1;
++}
++int posix_openpt(int flags) { return open("/dev/ptmx", flags, 0); }
++int grantpt(int fd) { (void) fd; return 0; }
+diff --git a/libc/bionic/pthread.c b/libc/bionic/pthread.c
+index 3435d219..aa8cfc2a 100644
+--- a/libc/bionic/pthread.c
++++ b/libc/bionic/pthread.c
+@@ -1339,6 +1339,10 @@ int pthread_mutex_lock_timeout_np(pthread_mutex_t *mutex, unsigned msecs)
+     return 0;
+ }
+ 
++/* Attribute bits; a condition variable keeps them in the low bits of its value. */
++#define COND_SHARED_MASK        0x0001
++#define COND_CLOCK_MASK         0x0002   /* timedwait uses CLOCK_MONOTONIC */
++
+ int pthread_condattr_init(pthread_condattr_t *attr)
+ {
+     if (attr == NULL)
+@@ -1353,7 +1357,7 @@ int pthread_condattr_getpshared(pthread_condattr_t *attr, int *pshared)
+     if (attr == NULL || pshared == NULL)
+         return EINVAL;
+ 
+-    *pshared = *attr;
++    *pshared = (*attr & COND_SHARED_MASK) ? PTHREAD_PROCESS_SHARED : PTHREAD_PROCESS_PRIVATE;
+     return 0;
+ }
+ 
+@@ -1366,7 +1370,27 @@ int pthread_condattr_setpshared(pthread_condattr_t *attr, int pshared)
+         pshared != PTHREAD_PROCESS_PRIVATE)
+         return EINVAL;
+ 
+-    *attr = pshared;
++    *attr = (*attr & ~COND_SHARED_MASK) |
++            (pshared == PTHREAD_PROCESS_SHARED ? COND_SHARED_MASK : 0);
++    return 0;
++}
++
++int pthread_condattr_getclock(const pthread_condattr_t *attr, clockid_t *clock)
++{
++    if (attr == NULL || clock == NULL)
++        return EINVAL;
++
++    *clock = (*attr & COND_CLOCK_MASK) ? CLOCK_MONOTONIC : CLOCK_REALTIME;
++    return 0;
++}
++
++int pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clock)
++{
++    if (attr == NULL || (clock != CLOCK_MONOTONIC && clock != CLOCK_REALTIME))
++        return EINVAL;
++
++    *attr = (*attr & ~COND_CLOCK_MASK) |
++            (clock == CLOCK_MONOTONIC ? COND_CLOCK_MASK : 0);
+     return 0;
+ }
+ 
+@@ -1382,9 +1406,8 @@ int pthread_condattr_destroy(pthread_condattr_t *attr)
+ /* We use one bit in condition variable values as the 'shared' flag
+  * The rest is a counter.
+  */
+-#define COND_SHARED_MASK        0x0001
+-#define COND_COUNTER_INCREMENT  0x0002
+-#define COND_COUNTER_MASK       (~COND_SHARED_MASK)
++#define COND_COUNTER_INCREMENT  0x0004
++#define COND_COUNTER_MASK       (~(COND_SHARED_MASK | COND_CLOCK_MASK))
+ 
+ #define COND_IS_SHARED(c)  (((c)->value & COND_SHARED_MASK) != 0)
+ 
+@@ -1404,8 +1427,8 @@ int pthread_cond_init(pthread_cond_t *cond,
+ 
+     cond->value = 0;
+ 
+-    if (attr != NULL && *attr == PTHREAD_PROCESS_SHARED)
+-        cond->value |= COND_SHARED_MASK;
++    if (attr != NULL)
++        cond->value = *attr & (COND_SHARED_MASK | COND_CLOCK_MASK);
+ 
+     return 0;
+ }
+@@ -1509,7 +1532,8 @@ int pthread_cond_timedwait(pthread_cond_t *cond,
+                            pthread_mutex_t * mutex,
+                            const struct timespec *abstime)
+ {
+-    return __pthread_cond_timedwait(cond, mutex, abstime, CLOCK_REALTIME);
++    return __pthread_cond_timedwait(cond, mutex, abstime,
++            (cond->value & COND_CLOCK_MASK) ? CLOCK_MONOTONIC : CLOCK_REALTIME);
+ }
+ 
+ 
+@@ -2011,3 +2035,31 @@ pid_t __pthread_gettid(pthread_t thid)
+     pthread_internal_t* thread = (pthread_internal_t*)thid;
+     return thread->kernel_id;
+ }
++
++pid_t pthread_gettid_np(pthread_t thid)
++{
++    return ((pthread_internal_t *) thid)->kernel_id;
++}
++
++int pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *abstime)
++{
++    struct timespec rel;
++    unsigned msecs = 0;
++    int ret = pthread_mutex_trylock(mutex);
++
++    if (ret != EBUSY)
++        return ret;
++    if (abstime->tv_nsec < 0 || abstime->tv_nsec >= 1000000000)
++        return EINVAL;
++
++    if (__timespec_to_absolute(&rel, abstime, CLOCK_REALTIME) < 0)
++        return ETIMEDOUT;
++    /* round up, and cap waits that do not fit */
++    if (rel.tv_sec >= 2000000)
++        msecs = 2000000000;
++    else
++        msecs = rel.tv_sec * 1000 + (rel.tv_nsec + 999999) / 1000000;
++
++    ret = pthread_mutex_lock_timeout_np(mutex, msecs);
++    return ret == EBUSY ? ETIMEDOUT : ret;
++}
+diff --git a/libc/include/pthread.h b/libc/include/pthread.h
+index 56c48eaf..6ed138d4 100644
+--- a/libc/include/pthread.h
++++ b/libc/include/pthread.h
+@@ -164,11 +164,13 @@ int pthread_mutex_destroy(pthread_mutex_t *mutex);
+ int pthread_mutex_lock(pthread_mutex_t *mutex);
+ int pthread_mutex_unlock(pthread_mutex_t *mutex);
+ int pthread_mutex_trylock(pthread_mutex_t *mutex);
+-int pthread_mutex_timedlock(pthread_mutex_t *mutex, struct timespec*  ts);
++int pthread_mutex_timedlock(pthread_mutex_t *mutex, const struct timespec *abstime);
+ 
+ int pthread_condattr_init(pthread_condattr_t *attr);
+ int pthread_condattr_getpshared(pthread_condattr_t *attr, int *pshared);
+ int pthread_condattr_setpshared(pthread_condattr_t* attr, int pshared);
++int pthread_condattr_getclock(const pthread_condattr_t *attr, clockid_t *clock);
++int pthread_condattr_setclock(pthread_condattr_t *attr, clockid_t clock);
+ int pthread_condattr_destroy(pthread_condattr_t *attr);
+ 
+ int pthread_cond_init(pthread_cond_t *cond,
+diff --git a/libc/stdio/api21_stdio.c b/libc/stdio/api21_stdio.c
+new file mode 100644
+index 00000000..0ca3b65e
+--- /dev/null
++++ b/libc/stdio/api21_stdio.c
+@@ -0,0 +1,69 @@
++/*
++ * Copyright (C) 2008 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++/* getline(), getdelim(): missing from ICS. */
++#include <stdio.h>
++#include <stdlib.h>
++#include <errno.h>
++
++ssize_t getdelim(char **buf, size_t *cap, int delim, FILE *fp)
++{
++    size_t len = 0;
++    int c;
++
++    if (buf == NULL || cap == NULL) {
++        errno = EINVAL;
++        return -1;
++    }
++    flockfile(fp);
++    while ((c = getc_unlocked(fp)) != EOF) {
++        if (*buf == NULL || len + 2 > *cap) {
++            size_t want = (*buf == NULL || *cap < 64) ? 128 : *cap * 2;
++            char *grown = realloc(*buf, want);
++            if (grown == NULL) {
++                funlockfile(fp);
++                return -1;
++            }
++            *buf = grown;
++            *cap = want;
++        }
++        (*buf)[len++] = (char) c;
++        if (c == delim)
++            break;
++    }
++    funlockfile(fp);
++    if (len == 0)
++        return -1;
++    (*buf)[len] = 0;
++    return (ssize_t) len;
++}
++
++ssize_t getline(char **buf, size_t *cap, FILE *fp)
++{
++    return getdelim(buf, cap, '\n', fp);
++}
+diff --git a/libc/stdlib/locale.c b/libc/stdlib/locale.c
+index 9dabbe48..a5ca2cde 100644
+--- a/libc/stdlib/locale.c
++++ b/libc/stdlib/locale.c
+@@ -26,9 +26,12 @@
+  * SUCH DAMAGE.
+  */
+ #include <locale.h>
++#include <string.h>
+ 
+ char* setlocale (int category, char const *locale)
+ {
+-    /* INTENTIONAL: there is no locale support in Bionic */
+-    return 0;
++    /* Only the C locale exists; NULL means "not available" to callers. */
++    if (locale == NULL || !*locale || !strcmp(locale, "C") || !strcmp(locale, "POSIX"))
++        return "C";
++    return NULL;
+ }
+diff --git a/libc/stdlib/wchar.c b/libc/stdlib/wchar.c
+index d83613a6..3c2ad66a 100644
+--- a/libc/stdlib/wchar.c
++++ b/libc/stdlib/wchar.c
+@@ -32,10 +32,6 @@
+ #include <errno.h>
+ 
+ /* stubs for wide-char functions */
+-wint_t  btowc(int c)
+-{
+-  return (c == EOF) ? WEOF : c;
+-}
+ 
+ int fwprintf(FILE *stream, const wchar_t *format, ...)
+ {
+@@ -183,47 +179,9 @@ int mbsinit(const mbstate_t *ps)
+     return 1;
+ }
+ 
+-size_t mbrlen(const char *s, size_t n, mbstate_t *ps)
+-{
+-    return (n != 0);
+-}
+-
+-size_t mbrtowc(wchar_t *pwc, const char *s, size_t n, mbstate_t *ps)
+-{
+-    if (s == NULL) {
+-        s   = "";
+-        pwc = NULL;
+-    }
+-    if (n == 0) {
+-        if (pwc)
+-            *pwc = 0;
+-        return 0;
+-    }
+-    if (pwc)
+-        *pwc = *s;
+-
+-    return (*s != 0);
+-}
+-
+-size_t mbsrtowcs(wchar_t *dst, const char **src, size_t len, mbstate_t *ps)
+-{
+-    const char*  s  = *src;
+-    const char*  s2 = memchr( s, 0, len );
+-
+-    if (s2 != NULL)
+-        len = (size_t)(s2 - s) + 1U;
+ 
+-    if (dst)
+-        memcpy( (char*)dst, s, len );
+ 
+-    *src = s + len;
+-    return len;
+-}
+ 
+-size_t mbstowcs(wchar_t *dst, const char *src, size_t len)
+-{
+-    return mbsrtowcs(dst, &src, len, NULL);
+-}
+ 
+ wint_t  putwc(wchar_t wc, FILE *stream)
+ {
+@@ -250,62 +208,22 @@ wint_t  ungetwc(wint_t wc, FILE *stream)
+     return ungetc((char)wc, stream);
+ }
+ 
+-size_t wcrtomb(char *s, wchar_t wc, mbstate_t *ps)
+-{
+-    if (s != NULL)
+-        *s = 1;
+-    return 1;
+-}
+ 
+ size_t wcsftime(wchar_t *wcs, size_t maxsize, const wchar_t *format,  const struct tm *timptr)
+ {
+     return strftime( (char*)wcs, maxsize, (const char*)format, timptr );
+ }
+ 
+-size_t wcsrtombs(char *dst, const wchar_t **src, size_t len, mbstate_t *ps)
+-{
+-    const char*  s = (const char*)*src;
+-    const char*  s2 = memchr( s, 0, len );
+-
+-    if (s2 != NULL)
+-        len = (s2 - s)+1;
+ 
+-    if (dst != NULL)
+-        memcpy( dst, s, len );
+ 
+-    *src = (wchar_t*)(s + len);
+-    return len;
+-}
+ 
+-size_t wcstombs(char *dst, const wchar_t *src, size_t len)
+-{
+-    return wcsrtombs(dst, &src, len, NULL);
+-}
+ 
+-double wcstod(const wchar_t *nptr, wchar_t **endptr)
+-{
+-    return strtod( (const char*)nptr, (char**)endptr );
+-}
+-
+-long int wcstol(const wchar_t *nptr, wchar_t **endptr, int base)
+-{
+-    return strtol( (const char*)nptr, (char**)endptr, base );
+-}
+-
+-unsigned long int wcstoul(const wchar_t *nptr, wchar_t **endptr, int base)
+-{
+-    return strtoul( (const char*)nptr, (char**)endptr, base );
+-}
+ 
+ wchar_t *wcswcs(const wchar_t *ws1, const wchar_t *ws2)
+ {
+     return (wchar_t*) strstr( (const char*)ws1, (const char*)ws2 );
+ }
+ 
+-int wctob(wint_t c)
+-{
+-    return c;
+-}
+ 
+ wctype_t wctype(const char *property)
+ {
+diff --git a/libc/wchar/api21_wchar.c b/libc/wchar/api21_wchar.c
+new file mode 100644
+index 00000000..55fc8d74
+--- /dev/null
++++ b/libc/wchar/api21_wchar.c
+@@ -0,0 +1,275 @@
++/*
++ * Copyright (C) 2008 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++/*
++ * UTF-8 multibyte conversions and wide-character parsing.
++ *
++ * Conversions are stateless: the ICS mbstate_t has no room for a partial
++ * sequence, so an incomplete one is reported as (size_t)-2 and has to be
++ * passed again in full.
++ */
++#include <errno.h>
++#include <inttypes.h>
++#include <limits.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wchar.h>
++
++size_t mbrtowc(wchar_t *pwc, const char *str, size_t n, mbstate_t *ps)
++{
++    const unsigned char *s = (const unsigned char *) str;
++    unsigned c, min;
++    size_t len, i;
++
++    if (s == NULL)
++        return 0;
++    if (n == 0)
++        return (size_t) -2;
++
++    c = s[0];
++    if (c < 0x80) {
++        if (pwc) *pwc = c;
++        return c != 0;
++    }
++    if (c >= 0xc2 && c <= 0xdf)      { len = 2; min = 0x80;    c &= 0x1f; }
++    else if ((c & 0xf0) == 0xe0)     { len = 3; min = 0x800;   c &= 0x0f; }
++    else if (c >= 0xf0 && c <= 0xf4) { len = 4; min = 0x10000; c &= 0x07; }
++    else goto bad;
++
++    for (i = 1; i < len; i++) {
++        if (i >= n)
++            return (size_t) -2;
++        if ((s[i] & 0xc0) != 0x80)
++            goto bad;
++        c = (c << 6) | (s[i] & 0x3f);
++    }
++    if (c < min || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff))
++        goto bad;
++    if (pwc) *pwc = c;
++    return len;
++
++bad:
++    errno = EILSEQ;
++    return (size_t) -1;
++}
++
++size_t mbrlen(const char *s, size_t n, mbstate_t *ps)
++{
++    return mbrtowc(NULL, s, n, ps);
++}
++
++int mbtowc(wchar_t *pwc, const char *s, size_t n)
++{
++    size_t r;
++    if (s == NULL)
++        return 0;
++    r = mbrtowc(pwc, s, n, NULL);
++    if (r == (size_t) -2)
++        errno = EILSEQ;
++    return (r == (size_t) -1 || r == (size_t) -2) ? -1 : (int) r;
++}
++
++size_t wcrtomb(char *s, wchar_t wc, mbstate_t *ps)
++{
++    unsigned c = (unsigned) wc;
++
++    if (s == NULL)
++        return 1;
++    if (c < 0x80) {
++        s[0] = c;
++        return 1;
++    }
++    if (c < 0x800) {
++        s[0] = 0xc0 | (c >> 6);
++        s[1] = 0x80 | (c & 0x3f);
++        return 2;
++    }
++    if (c < 0x10000) {
++        if (c >= 0xd800 && c <= 0xdfff)
++            goto bad;
++        s[0] = 0xe0 | (c >> 12);
++        s[1] = 0x80 | ((c >> 6) & 0x3f);
++        s[2] = 0x80 | (c & 0x3f);
++        return 3;
++    }
++    if (c <= 0x10ffff) {
++        s[0] = 0xf0 | (c >> 18);
++        s[1] = 0x80 | ((c >> 12) & 0x3f);
++        s[2] = 0x80 | ((c >> 6) & 0x3f);
++        s[3] = 0x80 | (c & 0x3f);
++        return 4;
++    }
++bad:
++    errno = EILSEQ;
++    return (size_t) -1;
++}
++
++int wctomb(char *s, wchar_t wc)
++{
++    return s == NULL ? 0 : (int) wcrtomb(s, wc, NULL);
++}
++
++size_t mbsnrtowcs(wchar_t *dst, const char **src, size_t nms, size_t len, mbstate_t *ps)
++{
++    const char *s = *src;
++    size_t n = 0;
++
++    while (dst == NULL || n < len) {
++        wchar_t wc;
++        size_t r;
++        if (nms == 0)
++            break;
++        r = mbrtowc(&wc, s, nms, ps);
++        if (r == (size_t) -1) {
++            if (dst) *src = s;
++            return r;
++        }
++        if (r == (size_t) -2)
++            break;
++        if (dst) dst[n] = wc;
++        if (r == 0) {
++            if (dst) *src = NULL;
++            return n;
++        }
++        s += r;
++        nms -= r;
++        n++;
++    }
++    if (dst) *src = s;
++    return n;
++}
++
++size_t mbsrtowcs(wchar_t *dst, const char **src, size_t len, mbstate_t *ps)
++{
++    return mbsnrtowcs(dst, src, (size_t) -1 >> 1, len, ps);
++}
++
++size_t mbstowcs(wchar_t *dst, const char *src, size_t len)
++{
++    return mbsrtowcs(dst, &src, len, NULL);
++}
++
++size_t wcsnrtombs(char *dst, const wchar_t **src, size_t nwc, size_t len, mbstate_t *ps)
++{
++    const wchar_t *s = *src;
++    size_t n = 0;
++
++    for (; nwc > 0; nwc--, s++) {
++        char tmp[4];
++        size_t r = wcrtomb(tmp, *s, ps);
++        if (r == (size_t) -1) {
++            if (dst) *src = s;
++            return r;
++        }
++        if (dst) {
++            if (n + r > len)
++                break;
++            memcpy(dst + n, tmp, r);
++        }
++        if (*s == 0) {
++            if (dst) *src = NULL;
++            return n;
++        }
++        n += r;
++    }
++    if (dst) *src = s;
++    return n;
++}
++
++size_t wcsrtombs(char *dst, const wchar_t **src, size_t len, mbstate_t *ps)
++{
++    return wcsnrtombs(dst, src, (size_t) -1 >> 1, len, ps);
++}
++
++size_t wcstombs(char *dst, const wchar_t *src, size_t len)
++{
++    return wcsrtombs(dst, &src, len, NULL);
++}
++
++wint_t btowc(int c)
++{
++    return (c >= 0 && c < 0x80) ? (wint_t) c : WEOF;
++}
++
++int wctob(wint_t c)
++{
++    return (c < 0x80) ? (int) c : EOF;
++}
++
++/*
++ * Numbers are plain ASCII: narrow the text up to the first character that
++ * cannot belong to one and let the char version parse it.
++ */
++static size_t narrow(const wchar_t *s, char *buf, size_t size, size_t *skipped)
++{
++    size_t lead = 0, n = 0;
++    while (s[lead] == ' ' || (s[lead] >= '\t' && s[lead] <= '\r'))
++        lead++;
++    while (n < size - 1 && s[lead + n] > ' ' && s[lead + n] < 0x7f) {
++        buf[n] = (char) s[lead + n];
++        n++;
++    }
++    buf[n] = 0;
++    *skipped = lead;
++    return n;
++}
++
++#define WCSTO(type, name, call)                                       \
++type name                                                             \
++{                                                                     \
++    char buf[512], *stop;                                             \
++    size_t lead;                                                      \
++    type v;                                                           \
++    narrow(s, buf, sizeof(buf), &lead);                               \
++    v = call;                                                         \
++    if (end)                                                          \
++        *end = (wchar_t *) s + (stop == buf ? 0 : lead + (stop - buf)); \
++    return v;                                                         \
++}
++WCSTO(double, wcstod(const wchar_t *s, wchar_t **end), strtod(buf, &stop))
++WCSTO(float, wcstof(const wchar_t *s, wchar_t **end), (float) strtod(buf, &stop))
++WCSTO(long, wcstol(const wchar_t *s, wchar_t **end, int base), strtol(buf, &stop, base))
++WCSTO(unsigned long, wcstoul(const wchar_t *s, wchar_t **end, int base), strtoul(buf, &stop, base))
++WCSTO(long long, wcstoll(const wchar_t *s, wchar_t **end, int base), strtoll(buf, &stop, base))
++WCSTO(unsigned long long, wcstoull(const wchar_t *s, wchar_t **end, int base), strtoull(buf, &stop, base))
++
++#define THUNK(name, target)                         \
++    __asm__(".text\n.align 2\n.arm\n"               \
++            ".globl " #name "\n"                    \
++            ".type " #name ", #function\n"          \
++            #name ": b " #target "(PLT)\n"          \
++            ".size " #name ", .-" #name "\n")
++THUNK(wcstold, wcstod);
++THUNK(wcstold_l, wcstod);
++THUNK(wcstoll_l, wcstoll);
++THUNK(wcstoull_l, wcstoull);
++THUNK(wcstoimax, wcstoll);
++THUNK(wcstoumax, wcstoull);
++
++int iswblank(wint_t c) { return c == ' ' || c == '\t'; }
++THUNK(iswblank_l, iswblank);
+diff --git a/libdl/libdl.c b/libdl/libdl.c
+index 872c0c91..4d3d5e8e 100644
+--- a/libdl/libdl.c
++++ b/libdl/libdl.c
+@@ -26,7 +26,8 @@ int dlclose(void *handle) { return 0; }
+ 
+ #ifdef __arm__
+ void *dl_unwind_find_exidx(void *pc, int *pcount) { return 0; }
+-#elif defined(__i386__) || defined(__sh__)
++#endif
++#if defined(__arm__) || defined(__i386__) || defined(__sh__)
+ /* we munge the cb definition so we don't have to include any headers here.
+  * It won't affect anything since these are just symbols anyway */
+ int dl_iterate_phdr(int (*cb)(void *info, void *size, void *data),
+diff --git a/libm/Android.mk b/libm/Android.mk
+index 29c75a2b..0e0db717 100644
+--- a/libm/Android.mk
++++ b/libm/Android.mk
+@@ -213,6 +213,11 @@ include $(CLEAR_VARS)
+ LOCAL_SRC_FILES := \
+     $(libm_common_src_files)
+ 
++# The log2, *l and fenv functions that newer NDKs expect as exports
++ifeq ($(TARGET_ARCH),arm)
++LOCAL_SRC_FILES += api21_math.c
++endif
++
+ LOCAL_ARM_MODE := arm
+ 
+ LOCAL_C_INCLUDES += $(libm_common_includes)
+diff --git a/libm/api21_math.c b/libm/api21_math.c
+new file mode 100644
+index 00000000..a3208ba4
+--- /dev/null
++++ b/libm/api21_math.c
+@@ -0,0 +1,92 @@
++/*
++ * Copyright (C) 2008 The Android Open Source Project
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ *  * Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ *  * Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in
++ *    the documentation and/or other materials provided with the
++ *    distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
++ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
++ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
++ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
++ * COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
++ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
++ * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS
++ * OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED
++ * AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
++ * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT
++ * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
++ * SUCH DAMAGE.
++ */
++
++/*
++ * libm entry points imported by API 21 native code: the long double
++ * variants (long double is double on 32-bit ARM), log2 and the VFP
++ * floating-point environment.
++ */
++#define THUNK(name, target)                         \
++    __asm__(".text\n.align 2\n.arm\n"               \
++            ".globl " #name "\n"                    \
++            ".type " #name ", #function\n"          \
++            #name ": b " #target "(PLT)\n"          \
++            ".size " #name ", .-" #name "\n")
++#define L(f) THUNK(f##l, f)
++L(acosh); L(acos); L(asinh); L(asin); L(atan2); L(atanh); L(atan); L(cbrt);
++L(cosh); L(cos); L(erfc); L(erf); L(exp2); L(exp); L(expm1); L(fma); L(fmod);
++L(frexp); L(hypot); L(lgamma); L(llrint); L(log10); L(log1p); L(log2); L(logb);
++L(log); L(lrint); L(modf); L(nearbyint); L(nextafter); L(pow); L(remainder);
++L(remquo); L(rint); L(significand); L(sinh); L(sin); L(sqrt); L(tanh); L(tan);
++L(tgamma);
++THUNK(nexttoward, nextafter);
++THUNK(nexttowardl, nextafter);
++
++extern double log(double), frexp(double, int *);
++double log2(double x)
++{
++    /* Split off the exponent so that powers of two come out exact. */
++    int e;
++    double m;
++    if (!(x > 0) || x > 1.7976931348623157e308)
++        return log(x);
++    m = frexp(x, &e);
++    if (m < 0.70710678118654752440) { m *= 2; e--; }
++    return log(m) * 1.44269504088896340736 + e;
++}
++float log2f(float x) { return (float) log2(x); }
++
++#define EXCEPT 0x1f
++#define ENABLE_SHIFT 8
++#define RMODE_SHIFT 22
++static unsigned get_fpscr(void) { unsigned v; __asm__ volatile("fmrx %0, fpscr" : "=r" (v)); return v; }
++static void set_fpscr(unsigned v) { __asm__ volatile("fmxr fpscr, %0" : : "r" (v)); }
++int fegetenv(unsigned *env) { *env = get_fpscr(); return 0; }
++int fesetenv(const unsigned *env) { set_fpscr(*env); return 0; }
++int feclearexcept(int e) { set_fpscr(get_fpscr() & ~(e & EXCEPT)); return 0; }
++int fegetexceptflag(unsigned *f, int e) { *f = get_fpscr() & e & EXCEPT; return 0; }
++int fesetexceptflag(const unsigned *f, int e)
++{ e &= EXCEPT; set_fpscr((get_fpscr() & ~e) | (*f & e)); return 0; }
++int feraiseexcept(int e) { set_fpscr(get_fpscr() | (e & EXCEPT)); return 0; }
++int fetestexcept(int e) { return get_fpscr() & e & EXCEPT; }
++int fegetround(void) { return (get_fpscr() >> RMODE_SHIFT) & 3; }
++int fesetround(int r)
++{
++    if (r & ~3) return -1;
++    set_fpscr((get_fpscr() & ~(3u << RMODE_SHIFT)) | ((unsigned) r << RMODE_SHIFT));
++    return 0;
++}
++int feholdexcept(unsigned *env)
++{ *env = get_fpscr(); set_fpscr(*env & ~(EXCEPT | (EXCEPT << ENABLE_SHIFT))); return 0; }
++int feupdateenv(const unsigned *env)
++{ unsigned e = get_fpscr() & EXCEPT; set_fpscr(*env | e); return 0; }
++int fegetexcept(void) { return (get_fpscr() >> ENABLE_SHIFT) & EXCEPT; }
++int feenableexcept(int e)
++{ unsigned v = get_fpscr(); set_fpscr(v | ((e & EXCEPT) << ENABLE_SHIFT)); return (v >> ENABLE_SHIFT) & EXCEPT; }
++int fedisableexcept(int e)
++{ unsigned v = get_fpscr(); set_fpscr(v & ~((e & EXCEPT) << ENABLE_SHIFT)); return (v >> ENABLE_SHIFT) & EXCEPT; }
+diff --git a/linker/dlfcn.c b/linker/dlfcn.c
+index 71614551..fbaffb59 100644
+--- a/linker/dlfcn.c
++++ b/linker/dlfcn.c
+@@ -167,7 +167,8 @@ int dlclose(void *handle)
+ //                     0000000 00011111 111112 22222222 2333333 333344444444445555555
+ //                     0123456 78901234 567890 12345678 9012345 678901234567890123456
+ #define ANDROID_LIBDL_STRTAB \
+-                      "dlopen\0dlclose\0dlsym\0dlerror\0dladdr\0dl_unwind_find_exidx\0"
++                      "dlopen\0dlclose\0dlsym\0dlerror\0dladdr\0dl_unwind_find_exidx\0" \
++                      "dl_iterate_phdr\0"   /* 57 */
+ 
+ #elif defined(ANDROID_X86_LINKER)
+ //                     0000000 00011111 111112 22222222 2333333 3333444444444455
+@@ -224,6 +225,11 @@ static Elf32_Sym libdl_symtab[] = {
+       st_info: STB_GLOBAL << 4,
+       st_shndx: 1,
+     },
++    { st_name: 57,
++      st_value: (Elf32_Addr) &dl_iterate_phdr,
++      st_info: STB_GLOBAL << 4,
++      st_shndx: 1,
++    },
+ #elif defined(ANDROID_X86_LINKER)
+     { st_name: 36,
+       st_value: (Elf32_Addr) &dl_iterate_phdr,
+@@ -259,7 +265,13 @@ static Elf32_Sym libdl_symtab[] = {
+  * stubbing them out in libdl.
+  */
+ static unsigned libdl_buckets[1] = { 1 };
+-static unsigned libdl_chains[7] = { 0, 2, 3, 4, 5, 6, 0 };
++#ifdef ANDROID_ARM_LINKER
++#define LIBDL_NCHAIN 8
++static unsigned libdl_chains[LIBDL_NCHAIN] = { 0, 2, 3, 4, 5, 6, 7, 0 };
++#else
++#define LIBDL_NCHAIN 7
++static unsigned libdl_chains[LIBDL_NCHAIN] = { 0, 2, 3, 4, 5, 6, 0 };
++#endif
+ 
+ soinfo libdl_info = {
+     name: "libdl.so",
+@@ -269,7 +281,7 @@ soinfo libdl_info = {
+     symtab: libdl_symtab,
+ 
+     nbucket: 1,
+-    nchain: 7,
++    nchain: LIBDL_NCHAIN,
+     bucket: libdl_buckets,
+     chain: libdl_chains,
+ };
+diff --git a/linker/linker.c b/linker/linker.c
+index 7876395f..4a1bcc3f 100644
+--- a/linker/linker.c
++++ b/linker/linker.c
+@@ -365,7 +365,8 @@ _Unwind_Ptr dl_unwind_find_exidx(_Unwind_Ptr pc, int *pcount)
+    *pcount = 0;
+     return NULL;
+ }
+-#elif defined(ANDROID_X86_LINKER) || defined(ANDROID_SH_LINKER)
++#endif
++
+ /* Here, we only have to provide a callback to iterate across all the
+  * loaded libraries. gcc_eh does the rest. */
+ int
+@@ -387,8 +388,53 @@ dl_iterate_phdr(int (*cb)(struct dl_phdr_info *info, size_t size, void *data),
+     }
+     return rv;
+ }
++
++#ifndef DT_GNU_HASH
++#define DT_GNU_HASH 0x6ffffef5
+ #endif
+ 
++static Elf32_Sym *_gnu_lookup(soinfo *si, const char *name)
++{
++    const unsigned char *c = (const unsigned char *) name;
++    unsigned h = 5381;
++    unsigned n;
++
++    while (*c)
++        h = h * 33 + *c++;
++
++    n = si->gnu_bucket[h % si->gnu_nbucket];
++    if (n < si->gnu_symndx)
++        return NULL;
++
++    for (;; n++) {
++        unsigned chain = si->gnu_chain[n - si->gnu_symndx];
++        Elf32_Sym *s = si->symtab + n;
++        if (((chain ^ h) >> 1) == 0 && s->st_shndx != 0 &&
++            (ELF32_ST_BIND(s->st_info) == STB_GLOBAL ||
++             ELF32_ST_BIND(s->st_info) == STB_WEAK) &&
++            !strcmp(si->strtab + s->st_name, name))
++            return s;
++        if (chain & 1)
++            return NULL;
++    }
++}
++
++/* Number of symbols according to the GNU hash table, for code that walks
++ * the whole symbol table through nchain. */
++static unsigned _gnu_symbol_count(soinfo *si)
++{
++    unsigned i, last = 0;
++
++    for (i = 0; i < si->gnu_nbucket; i++)
++        if (si->gnu_bucket[i] > last)
++            last = si->gnu_bucket[i];
++    if (last < si->gnu_symndx)
++        return si->gnu_symndx;
++    while (!(si->gnu_chain[last - si->gnu_symndx] & 1))
++        last++;
++    return last + 1;
++}
++
+ static Elf32_Sym *_elf_lookup(soinfo *si, unsigned hash, const char *name)
+ {
+     Elf32_Sym *s;
+@@ -396,6 +442,9 @@ static Elf32_Sym *_elf_lookup(soinfo *si, unsigned hash, const char *name)
+     const char *strtab = si->strtab;
+     unsigned n;
+ 
++    if (si->nbucket == 0)
++        return si->gnu_nbucket ? _gnu_lookup(si, name) : NULL;
++
+     TRACE_TYPE(LOOKUP, "%5d SEARCH %s in %s@0x%08x %08x %d\n", pid,
+                name, si->name, si->base, hash, hash % si->nbucket);
+     n = hash % si->nbucket;
+@@ -1827,6 +1876,15 @@ static int link_image(soinfo *si, unsigned wr_offset)
+             si->bucket = (unsigned *) (si->base + *d + 8);
+             si->chain = (unsigned *) (si->base + *d + 8 + si->nbucket * 4);
+             break;
++        case DT_GNU_HASH: {
++            unsigned *gnu = (unsigned *) (si->base + *d);
++            si->gnu_nbucket = gnu[0];
++            si->gnu_symndx = gnu[1];
++            /* skip the header and the bloom filter (32-bit words) */
++            si->gnu_bucket = gnu + 4 + gnu[2];
++            si->gnu_chain = si->gnu_bucket + si->gnu_nbucket;
++            break;
++        }
+         case DT_STRTAB:
+             si->strtab = (const char *) (si->base + *d);
+             break;
+@@ -1938,6 +1996,9 @@ static int link_image(soinfo *si, unsigned wr_offset)
+         goto fail;
+     }
+ 
++    if (si->nbucket == 0 && si->gnu_nbucket != 0)
++        si->nchain = _gnu_symbol_count(si);
++
+     /* if this is the main executable, then load all of the preloads now */
+     if(si->flags & FLAG_EXE) {
+         int i;
+diff --git a/linker/linker.h b/linker/linker.h
+index 7b1ba51e..e69bc05d 100644
+--- a/linker/linker.h
++++ b/linker/linker.h
+@@ -148,6 +148,12 @@ struct soinfo
+ 
+     unsigned refcount;
+     struct link_map linkmap;
++
++    /* DT_GNU_HASH, used for libraries that come without DT_HASH */
++    unsigned gnu_nbucket;
++    unsigned gnu_symndx;
++    unsigned *gnu_bucket;
++    unsigned *gnu_chain;
+ };
+ 
+ 
+@@ -220,8 +226,7 @@ const char *linker_get_error(void);
+ #ifdef ANDROID_ARM_LINKER 
+ typedef long unsigned int *_Unwind_Ptr;
+ _Unwind_Ptr dl_unwind_find_exidx(_Unwind_Ptr pc, int *pcount);
+-#elif defined(ANDROID_X86_LINKER) || defined(ANDROID_SH_LINKER)
+-int dl_iterate_phdr(int (*cb)(struct dl_phdr_info *, size_t, void *), void *);
+ #endif
++int dl_iterate_phdr(int (*cb)(struct dl_phdr_info *, size_t, void *), void *);
+ 
+ #endif

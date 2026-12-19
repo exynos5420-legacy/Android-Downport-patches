@@ -1,7 +1,7 @@
 From 969a7bced15b0b246c34ed05cc5e172cc0e678de Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:28:48 +0100
-Subject: [PATCH 1/4] cacerts: replace with the Mozilla root store
+Subject: [PATCH 1/6] cacerts: replace with the Mozilla root store
  (ca-certificates 20261130)
 
 112 TLS server-auth roots in the ICS format: subject_hash_old names,

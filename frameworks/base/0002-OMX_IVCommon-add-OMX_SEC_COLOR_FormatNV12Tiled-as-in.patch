@@ -1,7 +1,7 @@
 From cfc0086e8be98917d5aff74dd16f1479420c6c54 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:17:56 +0100
-Subject: [PATCH 02/17] OMX_IVCommon: add OMX_SEC_COLOR_FormatNV12Tiled (as in
+Subject: [PATCH 02/21] OMX_IVCommon: add OMX_SEC_COLOR_FormatNV12Tiled (as in
  CM11)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

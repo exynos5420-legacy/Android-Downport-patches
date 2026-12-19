@@ -1,7 +1,7 @@
 From 984b8a92fe6c13207d9e96ebcc39700e9bfb9d5d Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:05:54 +0100
-Subject: [PATCH 01/17] Backport camera and Thread pieces used by KK Samsung
+Subject: [PATCH 01/21] Backport camera and Thread pieces used by KK Samsung
  camera HALs
 
 - Thread::isRunning() and Thread::getTid() (JB API)

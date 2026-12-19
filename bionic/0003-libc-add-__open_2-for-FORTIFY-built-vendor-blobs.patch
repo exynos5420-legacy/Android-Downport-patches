@@ -1,7 +1,7 @@
 From 9a73a1a4fb722dbfd52dae862f4eb66ae81cedd7 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:02:16 +0100
-Subject: [PATCH 3/5] libc: add __open_2 for FORTIFY-built vendor blobs
+Subject: [PATCH 3/7] libc: add __open_2 for FORTIFY-built vendor blobs
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01GixayeyfVcZx5hodVXQtp7

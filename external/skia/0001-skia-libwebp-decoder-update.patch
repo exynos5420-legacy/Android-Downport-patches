@@ -1,0 +1,73 @@
+From aa8f6dafe3564a9d8e37e2105cfc0e48ab97a8cd Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 19 Dec 2026 02:33:09 +0100
+Subject: [PATCH] skia: libwebp decoder update
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Change-Id: Id4cb383fbd04717783d400fd32a482fcbfd4db63
+---
+ src/images/SkImageDecoder_libwebp.cpp | 33 +++++++++------------------
+ 1 file changed, 11 insertions(+), 22 deletions(-)
+
+diff --git a/src/images/SkImageDecoder_libwebp.cpp b/src/images/SkImageDecoder_libwebp.cpp
+index 984331c..2c171b7 100644
+--- a/src/images/SkImageDecoder_libwebp.cpp
++++ b/src/images/SkImageDecoder_libwebp.cpp
+@@ -158,12 +158,10 @@ static bool webp_idecode(SkStream* stream, WebPDecoderConfig& config) {
+     }
+ 
+     stream->rewind();
+-    const uint32_t contentSize = stream->getLength();
+-    uint32_t read_buffer_size = contentSize;
+-    if (read_buffer_size > WEBP_IDECODE_BUFFER_SZ) {
+-        read_buffer_size = WEBP_IDECODE_BUFFER_SZ;
+-    }
+-    SkAutoMalloc srcStorage(read_buffer_size);
++
++    // The length of the stream is not used here: for Java streams it is only
++    // the number of bytes that are available without blocking.
++    SkAutoMalloc srcStorage(WEBP_IDECODE_BUFFER_SZ);
+     unsigned char* input = (uint8_t*)srcStorage.get();
+     if (input == NULL) {
+         WebPIDelete(idec);
+@@ -171,21 +169,15 @@ static bool webp_idecode(SkStream* stream, WebPDecoderConfig& config) {
+         return false;
+     }
+ 
+-    uint32_t bytes_remaining = contentSize;
+-    while (bytes_remaining > 0) {
+-        const uint32_t bytes_to_read =
+-            (bytes_remaining > WEBP_IDECODE_BUFFER_SZ) ?
+-                WEBP_IDECODE_BUFFER_SZ : bytes_remaining;
+-
+-        const size_t bytes_read = stream->read(input, bytes_to_read);
++    VP8StatusCode status = VP8_STATUS_NOT_ENOUGH_DATA;
++    while (true) {
++        const size_t bytes_read = stream->read(input, WEBP_IDECODE_BUFFER_SZ);
+         if (bytes_read == 0) {
+             break;
+         }
+ 
+-        VP8StatusCode status = WebPIAppend(idec, input, bytes_read);
+-        if (status == VP8_STATUS_OK || status == VP8_STATUS_SUSPENDED) {
+-            bytes_remaining -= bytes_read;
+-        } else {
++        status = WebPIAppend(idec, input, bytes_read);
++        if (status != VP8_STATUS_SUSPENDED) {
+             break;
+         }
+     }
+@@ -193,11 +185,8 @@ static bool webp_idecode(SkStream* stream, WebPDecoderConfig& config) {
+     WebPIDelete(idec);
+     WebPFreeDecBuffer(&config.output);
+ 
+-    if (bytes_remaining > 0) {
+-        return false;
+-    } else {
+-        return true;
+-    }
++    // A truncated file still shows the part that is there
++    return status == VP8_STATUS_OK || status == VP8_STATUS_SUSPENDED;
+ }
+ 
+ static bool webp_get_config_resize_crop(WebPDecoderConfig& config,

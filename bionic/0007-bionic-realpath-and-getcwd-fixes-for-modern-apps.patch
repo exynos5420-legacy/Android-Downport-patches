@@ -1,0 +1,94 @@
+From f13ed9ac33c5c89436cb1a938c16c1ca4d35614d Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Sat, 19 Dec 2026 02:33:08 +0100
+Subject: [PATCH 7/7] bionic: realpath and getcwd fixes for modern apps
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Change-Id: I38d8f3317245422e395d148eb376d5a0038243ea
+---
+ libc/bionic/realpath.c | 31 +++++++++++++++++++++++++++++--
+ libc/unistd/getcwd.c   | 21 ++++++++++++++++++++-
+ 2 files changed, 49 insertions(+), 3 deletions(-)
+
+diff --git a/libc/bionic/realpath.c b/libc/bionic/realpath.c
+index 4cb847b3..1e005a0b 100644
+--- a/libc/bionic/realpath.c
++++ b/libc/bionic/realpath.c
+@@ -42,8 +42,8 @@
+  * components.  Returns (resolved) on success, or (NULL) on failure,
+  * in which case the path which caused trouble is left in (resolved).
+  */
+-char *
+-realpath(const char *path, char resolved[PATH_MAX])
++static char *
++resolve_path(const char *path, char resolved[PATH_MAX])
+ {
+ 	struct stat sb;
+ 	char *p, *q, *s;
+@@ -188,3 +188,30 @@ realpath(const char *path, char resolved[PATH_MAX])
+ 		resolved[resolved_len - 1] = '\0';
+ 	return (resolved);
+ }
++
++/*
++ * As in POSIX.1-2008, the result is allocated here when no buffer is given.
++ */
++char *
++realpath(const char *path, char *resolved)
++{
++	char *buffer, *result;
++	int serrno;
++
++	if (path == NULL) {
++		errno = EINVAL;
++		return (NULL);
++	}
++	if (resolved != NULL)
++		return (resolve_path(path, resolved));
++	buffer = malloc(PATH_MAX);
++	if (buffer == NULL)
++		return (NULL);
++	result = resolve_path(path, buffer);
++	if (result == NULL) {
++		serrno = errno;
++		free(buffer);
++		errno = serrno;
++	}
++	return (result);
++}
+diff --git a/libc/unistd/getcwd.c b/libc/unistd/getcwd.c
+index 1cf80e97..1a8f7dbf 100644
+--- a/libc/unistd/getcwd.c
++++ b/libc/unistd/getcwd.c
+@@ -25,11 +25,30 @@
+  * OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+  * SUCH DAMAGE.
+  */
++#include <errno.h>
++#include <limits.h>
++#include <stdlib.h>
+ #include <unistd.h>
+ 
+ extern int __getcwd(char * buf, size_t size);
+ 
+ char *getcwd(char *buf, size_t size)
+ {
+-  return ( __getcwd(buf, size) < 0 ) ? NULL : buf;
++  char *allocated = NULL;
++
++  /* allocate the result when no buffer is given, like newer versions do */
++  if (buf == NULL) {
++    if (size == 0)
++      size = PATH_MAX;
++    buf = allocated = malloc(size);
++    if (buf == NULL)
++      return NULL;
++  }
++  if (__getcwd(buf, size) < 0) {
++    int saved_errno = errno;
++    free(allocated);
++    errno = saved_errno;
++    return NULL;
++  }
++  return buf;
+ }

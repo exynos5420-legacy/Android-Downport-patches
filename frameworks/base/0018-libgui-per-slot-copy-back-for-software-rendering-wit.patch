@@ -1,8 +1,8 @@
 From 62cd6d0b9f35a2243895e88cf07055140503d3ea Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 23:21:54 +0100
-Subject: [PATCH] libgui: per-slot copy-back for software rendering with three
- buffers
+Subject: [PATCH 18/21] libgui: per-slot copy-back for software rendering with
+ three buffers
 
 Software-drawn windows (keyboard, SystemUI) redraw only their dirty region
 and get the rest copied back from the last posted buffer. The ICS code

@@ -1,7 +1,7 @@
 From 5571af8a99c0706041e0a96b489761004a098c38 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 13:13:50 +0100
-Subject: [PATCH 07/17] chagalllteRIL: map RIL v7 RADIO_STATE_ON to ICS SIM
+Subject: [PATCH 07/21] chagalllteRIL: map RIL v7 RADIO_STATE_ON to ICS SIM
  radio states
 
 The KitKat libril reports radio state 10 (ON); ICS RILJ threw

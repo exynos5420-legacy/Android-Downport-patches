@@ -1,0 +1,2564 @@
+From 5e908c847cf5e9f1de3250a8d21ebe0cdbb89269 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Thu, 17 Dec 2026 15:55:12 +0100
+Subject: [PATCH 5/6] libcore: APIs up to 19 and TLS fixes for modern apps
+
+- SHA-2 digests and signatures in signed APKs
+- classesN.dex and the KitKat DexPathList.makeDexElements signature
+- java.util.Objects, StandardCharsets, java.util.function,
+  ReflectiveOperationException, SafeVarargs, GCM parameter and
+  X509ExtendedTrustManager classes, Cipher.updateAAD
+- HttpURLConnection.fixedContentLengthLong and its setter
+- send SNI also for sockets layered by HttpsURLConnection and apps,
+  as Google servers return a fake certificate without it
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I171f8aed2a22d11c28b2940eb8b556159990748d
+---
+ .../main/java/dalvik/system/DexPathList.java  | 23 ++++++
+ .../org/conscrypt/OpenSSLSocketImpl.java      | 32 ++++++++
+ .../org/conscrypt/SSLParametersImpl.java      | 28 +++++++
+ .../java/lang/ClassNotFoundException.java     |  2 +-
+ .../java/lang/IllegalAccessException.java     |  2 +-
+ .../java/lang/InstantiationException.java     |  2 +-
+ .../java/java/lang/NoSuchFieldException.java  |  2 +-
+ .../java/java/lang/NoSuchMethodException.java |  2 +-
+ .../lang/ReflectiveOperationException.java    | 39 +++++++++
+ luni/src/main/java/java/lang/SafeVarargs.java | 30 +++++++
+ .../reflect/InvocationTargetException.java    |  2 +-
+ .../main/java/java/net/HttpURLConnection.java | 16 ++++
+ .../java/nio/charset/StandardCharsets.java    | 33 ++++++++
+ luni/src/main/java/java/util/Objects.java     | 79 +++++++++++++++++++
+ .../java/java/util/function/BiConsumer.java   | 27 +++++++
+ .../java/java/util/function/BiFunction.java   | 27 +++++++
+ .../java/java/util/function/BiPredicate.java  | 27 +++++++
+ .../java/util/function/BinaryOperator.java    | 26 ++++++
+ .../java/util/function/BooleanSupplier.java   | 27 +++++++
+ .../java/java/util/function/Consumer.java     | 27 +++++++
+ .../util/function/DoubleBinaryOperator.java   | 27 +++++++
+ .../java/util/function/DoubleConsumer.java    | 27 +++++++
+ .../java/util/function/DoubleFunction.java    | 27 +++++++
+ .../java/util/function/DoublePredicate.java   | 27 +++++++
+ .../java/util/function/DoubleSupplier.java    | 27 +++++++
+ .../util/function/DoubleToIntFunction.java    | 27 +++++++
+ .../util/function/DoubleToLongFunction.java   | 27 +++++++
+ .../util/function/DoubleUnaryOperator.java    | 27 +++++++
+ .../java/java/util/function/Function.java     | 27 +++++++
+ .../java/util/function/IntBinaryOperator.java | 27 +++++++
+ .../java/java/util/function/IntConsumer.java  | 27 +++++++
+ .../java/java/util/function/IntFunction.java  | 27 +++++++
+ .../java/java/util/function/IntPredicate.java | 27 +++++++
+ .../java/java/util/function/IntSupplier.java  | 27 +++++++
+ .../util/function/IntToDoubleFunction.java    | 27 +++++++
+ .../java/util/function/IntToLongFunction.java | 27 +++++++
+ .../java/util/function/IntUnaryOperator.java  | 27 +++++++
+ .../util/function/LongBinaryOperator.java     | 27 +++++++
+ .../java/java/util/function/LongConsumer.java | 27 +++++++
+ .../java/java/util/function/LongFunction.java | 27 +++++++
+ .../java/util/function/LongPredicate.java     | 27 +++++++
+ .../java/java/util/function/LongSupplier.java | 27 +++++++
+ .../util/function/LongToDoubleFunction.java   | 27 +++++++
+ .../java/util/function/LongToIntFunction.java | 27 +++++++
+ .../java/util/function/LongUnaryOperator.java | 27 +++++++
+ .../java/util/function/ObjDoubleConsumer.java | 27 +++++++
+ .../java/util/function/ObjIntConsumer.java    | 27 +++++++
+ .../java/util/function/ObjLongConsumer.java   | 27 +++++++
+ .../java/java/util/function/Predicate.java    | 27 +++++++
+ .../java/java/util/function/Supplier.java     | 27 +++++++
+ .../util/function/ToDoubleBiFunction.java     | 27 +++++++
+ .../java/util/function/ToDoubleFunction.java  | 27 +++++++
+ .../java/util/function/ToIntBiFunction.java   | 27 +++++++
+ .../java/util/function/ToIntFunction.java     | 27 +++++++
+ .../java/util/function/ToLongBiFunction.java  | 27 +++++++
+ .../java/util/function/ToLongFunction.java    | 27 +++++++
+ .../java/util/function/UnaryOperator.java     | 26 ++++++
+ .../main/java/java/util/jar/JarVerifier.java  | 10 ++-
+ .../javax/crypto/AEADBadTagException.java     | 33 ++++++++
+ luni/src/main/java/javax/crypto/Cipher.java   | 21 +++++
+ .../src/main/java/javax/crypto/CipherSpi.java | 13 +++
+ .../javax/crypto/spec/GCMParameterSpec.java   | 55 +++++++++++++
+ .../javax/net/ssl/ExtendedSSLSession.java     | 34 ++++++++
+ .../main/java/javax/net/ssl/SNIHostName.java  | 70 ++++++++++++++++
+ .../main/java/javax/net/ssl/SNIMatcher.java   | 39 +++++++++
+ .../java/javax/net/ssl/SNIServerName.java     | 60 ++++++++++++++
+ .../java/javax/net/ssl/StandardConstants.java | 25 ++++++
+ .../net/ssl/X509ExtendedTrustManager.java     | 40 ++++++++++
+ .../xnet/provider/jsse/OpenSSLSignature.java  |  6 ++
+ .../xnet/provider/jsse/OpenSSLSocketImpl.java | 37 ++++++++-
+ 70 files changed, 1884 insertions(+), 10 deletions(-)
+ create mode 100644 luni/src/main/java/com/android/org/conscrypt/OpenSSLSocketImpl.java
+ create mode 100644 luni/src/main/java/com/android/org/conscrypt/SSLParametersImpl.java
+ create mode 100644 luni/src/main/java/java/lang/ReflectiveOperationException.java
+ create mode 100644 luni/src/main/java/java/lang/SafeVarargs.java
+ create mode 100644 luni/src/main/java/java/nio/charset/StandardCharsets.java
+ create mode 100644 luni/src/main/java/java/util/Objects.java
+ create mode 100644 luni/src/main/java/java/util/function/BiConsumer.java
+ create mode 100644 luni/src/main/java/java/util/function/BiFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/BiPredicate.java
+ create mode 100644 luni/src/main/java/java/util/function/BinaryOperator.java
+ create mode 100644 luni/src/main/java/java/util/function/BooleanSupplier.java
+ create mode 100644 luni/src/main/java/java/util/function/Consumer.java
+ create mode 100644 luni/src/main/java/java/util/function/DoubleBinaryOperator.java
+ create mode 100644 luni/src/main/java/java/util/function/DoubleConsumer.java
+ create mode 100644 luni/src/main/java/java/util/function/DoubleFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/DoublePredicate.java
+ create mode 100644 luni/src/main/java/java/util/function/DoubleSupplier.java
+ create mode 100644 luni/src/main/java/java/util/function/DoubleToIntFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/DoubleToLongFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/DoubleUnaryOperator.java
+ create mode 100644 luni/src/main/java/java/util/function/Function.java
+ create mode 100644 luni/src/main/java/java/util/function/IntBinaryOperator.java
+ create mode 100644 luni/src/main/java/java/util/function/IntConsumer.java
+ create mode 100644 luni/src/main/java/java/util/function/IntFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/IntPredicate.java
+ create mode 100644 luni/src/main/java/java/util/function/IntSupplier.java
+ create mode 100644 luni/src/main/java/java/util/function/IntToDoubleFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/IntToLongFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/IntUnaryOperator.java
+ create mode 100644 luni/src/main/java/java/util/function/LongBinaryOperator.java
+ create mode 100644 luni/src/main/java/java/util/function/LongConsumer.java
+ create mode 100644 luni/src/main/java/java/util/function/LongFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/LongPredicate.java
+ create mode 100644 luni/src/main/java/java/util/function/LongSupplier.java
+ create mode 100644 luni/src/main/java/java/util/function/LongToDoubleFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/LongToIntFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/LongUnaryOperator.java
+ create mode 100644 luni/src/main/java/java/util/function/ObjDoubleConsumer.java
+ create mode 100644 luni/src/main/java/java/util/function/ObjIntConsumer.java
+ create mode 100644 luni/src/main/java/java/util/function/ObjLongConsumer.java
+ create mode 100644 luni/src/main/java/java/util/function/Predicate.java
+ create mode 100644 luni/src/main/java/java/util/function/Supplier.java
+ create mode 100644 luni/src/main/java/java/util/function/ToDoubleBiFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/ToDoubleFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/ToIntBiFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/ToIntFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/ToLongBiFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/ToLongFunction.java
+ create mode 100644 luni/src/main/java/java/util/function/UnaryOperator.java
+ create mode 100644 luni/src/main/java/javax/crypto/AEADBadTagException.java
+ create mode 100644 luni/src/main/java/javax/crypto/spec/GCMParameterSpec.java
+ create mode 100644 luni/src/main/java/javax/net/ssl/ExtendedSSLSession.java
+ create mode 100644 luni/src/main/java/javax/net/ssl/SNIHostName.java
+ create mode 100644 luni/src/main/java/javax/net/ssl/SNIMatcher.java
+ create mode 100644 luni/src/main/java/javax/net/ssl/SNIServerName.java
+ create mode 100644 luni/src/main/java/javax/net/ssl/StandardConstants.java
+ create mode 100644 luni/src/main/java/javax/net/ssl/X509ExtendedTrustManager.java
+
+diff --git a/dalvik/src/main/java/dalvik/system/DexPathList.java b/dalvik/src/main/java/dalvik/system/DexPathList.java
+index 12532238c..ae60c1430 100644
+--- a/dalvik/src/main/java/dalvik/system/DexPathList.java
++++ b/dalvik/src/main/java/dalvik/system/DexPathList.java
+@@ -191,6 +191,12 @@ import java.util.zip.ZipFile;
+      * Makes an array of dex/resource path elements, one per element of
+      * the given array.
+      */
++    private static Element[] makeDexElements(ArrayList<File> files,
++            File optimizedDirectory, ArrayList<IOException> suppressedExceptions) {
++        // The API 19 form, which the multidex library of newer apps looks up.
++        return makeDexElements(files, optimizedDirectory);
++    }
++
+     private static Element[] makeDexElements(ArrayList<File> files,
+             File optimizedDirectory) {
+         ArrayList<Element> elements = new ArrayList<Element>();
+@@ -243,6 +249,23 @@ import java.util.zip.ZipFile;
+             if ((zip != null) || (dex != null)) {
+                 elements.add(new Element(file, zip, dex));
+             }
++
++            /*
++             * Multidex: classes2.dex, classes3.dex, ... are opened as
++             * "<archive>!classesN.dex" (see dvmJarFileOpen) and searched
++             * after the main dex file.
++             */
++            if ((zip != null) && (dex != null)) {
++                for (int i = 2; zip.getEntry("classes" + i + DEX_SUFFIX) != null; i++) {
++                    File secondary = new File(file.getPath() + "!classes" + i + DEX_SUFFIX);
++                    try {
++                        elements.add(new Element(file, null,
++                                loadDexFile(secondary, optimizedDirectory)));
++                    } catch (IOException ex) {
++                        System.logE("Unable to load secondary dex: " + secondary, ex);
++                    }
++                }
++            }
+         }
+ 
+         return elements.toArray(new Element[elements.size()]);
+diff --git a/luni/src/main/java/com/android/org/conscrypt/OpenSSLSocketImpl.java b/luni/src/main/java/com/android/org/conscrypt/OpenSSLSocketImpl.java
+new file mode 100644
+index 000000000..01ec87f1e
+--- /dev/null
++++ b/luni/src/main/java/com/android/org/conscrypt/OpenSSLSocketImpl.java
+@@ -0,0 +1,32 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.org.conscrypt;
++
++import java.io.IOException;
++
++/**
++ * Name under which newer platforms ship the class of the same name in
++ * org.apache.harmony.xnet.provider.jsse. TLS libraries bundled with
++ * applications subclass it, pass no parameters and override the methods.
++ * @hide
++ */
++public class OpenSSLSocketImpl
++        extends org.apache.harmony.xnet.provider.jsse.OpenSSLSocketImpl {
++    protected OpenSSLSocketImpl(SSLParametersImpl sslParameters) throws IOException {
++        super((org.apache.harmony.xnet.provider.jsse.SSLParametersImpl) null);
++    }
++}
+diff --git a/luni/src/main/java/com/android/org/conscrypt/SSLParametersImpl.java b/luni/src/main/java/com/android/org/conscrypt/SSLParametersImpl.java
+new file mode 100644
+index 000000000..e0e652fca
+--- /dev/null
++++ b/luni/src/main/java/com/android/org/conscrypt/SSLParametersImpl.java
+@@ -0,0 +1,28 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.org.conscrypt;
++
++/**
++ * Name under which newer platforms ship the class of the same name in
++ * org.apache.harmony.xnet.provider.jsse. TLS libraries bundled with
++ * applications refer to it.
++ * @hide
++ */
++public abstract class SSLParametersImpl {
++    private SSLParametersImpl() {
++    }
++}
+diff --git a/luni/src/main/java/java/lang/ClassNotFoundException.java b/luni/src/main/java/java/lang/ClassNotFoundException.java
+index 2ac3b4940..c7ac51dab 100644
+--- a/luni/src/main/java/java/lang/ClassNotFoundException.java
++++ b/luni/src/main/java/java/lang/ClassNotFoundException.java
+@@ -20,7 +20,7 @@ package java.lang;
+ /**
+  * Thrown when a class loader is unable to find a class.
+  */
+-public class ClassNotFoundException extends Exception {
++public class ClassNotFoundException extends ReflectiveOperationException {
+ 
+     private static final long serialVersionUID = 9176873029745254542L;
+ 
+diff --git a/luni/src/main/java/java/lang/IllegalAccessException.java b/luni/src/main/java/java/lang/IllegalAccessException.java
+index 4625395d0..63fae9420 100644
+--- a/luni/src/main/java/java/lang/IllegalAccessException.java
++++ b/luni/src/main/java/java/lang/IllegalAccessException.java
+@@ -21,7 +21,7 @@ package java.lang;
+  * Thrown when a program attempts to access a field or method which is not
+  * accessible from the location where the reference is made.
+  */
+-public class IllegalAccessException extends Exception {
++public class IllegalAccessException extends ReflectiveOperationException {
+ 
+     private static final long serialVersionUID = 6616958222490762034L;
+ 
+diff --git a/luni/src/main/java/java/lang/InstantiationException.java b/luni/src/main/java/java/lang/InstantiationException.java
+index a5f288bc5..d08cc7571 100644
+--- a/luni/src/main/java/java/lang/InstantiationException.java
++++ b/luni/src/main/java/java/lang/InstantiationException.java
+@@ -21,7 +21,7 @@ package java.lang;
+  * Thrown when a program attempts to access a constructor which is not
+  * accessible from the location where the reference is made.
+  */
+-public class InstantiationException extends Exception {
++public class InstantiationException extends ReflectiveOperationException {
+     private static final long serialVersionUID = -8441929162975509110L;
+ 
+     /**
+diff --git a/luni/src/main/java/java/lang/NoSuchFieldException.java b/luni/src/main/java/java/lang/NoSuchFieldException.java
+index bea6ecb98..9cb88d072 100644
+--- a/luni/src/main/java/java/lang/NoSuchFieldException.java
++++ b/luni/src/main/java/java/lang/NoSuchFieldException.java
+@@ -21,7 +21,7 @@ package java.lang;
+  * Thrown when the VM notices that a program tries to reference,
+  * on a class or object, a field that does not exist.
+  */
+-public class NoSuchFieldException extends Exception {
++public class NoSuchFieldException extends ReflectiveOperationException {
+ 
+     private static final long serialVersionUID = -6143714805279938260L;
+ 
+diff --git a/luni/src/main/java/java/lang/NoSuchMethodException.java b/luni/src/main/java/java/lang/NoSuchMethodException.java
+index 7cae49b90..568547b40 100644
+--- a/luni/src/main/java/java/lang/NoSuchMethodException.java
++++ b/luni/src/main/java/java/lang/NoSuchMethodException.java
+@@ -21,7 +21,7 @@ package java.lang;
+  * Thrown when the VM notices that a program tries to reference,
+  * on a class or object, a method that does not exist.
+  */
+-public class NoSuchMethodException extends Exception {
++public class NoSuchMethodException extends ReflectiveOperationException {
+ 
+     private static final long serialVersionUID = 5034388446362600923L;
+ 
+diff --git a/luni/src/main/java/java/lang/ReflectiveOperationException.java b/luni/src/main/java/java/lang/ReflectiveOperationException.java
+new file mode 100644
+index 000000000..cc1596660
+--- /dev/null
++++ b/luni/src/main/java/java/lang/ReflectiveOperationException.java
+@@ -0,0 +1,39 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.lang;
++
++/**
++ * Superclass of the exceptions thrown by reflective operations.
++ * @since 1.7
++ */
++public class ReflectiveOperationException extends Exception {
++    private static final long serialVersionUID = 123456789L;
++
++    public ReflectiveOperationException() {}
++
++    public ReflectiveOperationException(String message) {
++        super(message);
++    }
++
++    public ReflectiveOperationException(Throwable cause) {
++        super(cause);
++    }
++
++    public ReflectiveOperationException(String message, Throwable cause) {
++        super(message, cause);
++    }
++}
+diff --git a/luni/src/main/java/java/lang/SafeVarargs.java b/luni/src/main/java/java/lang/SafeVarargs.java
+new file mode 100644
+index 000000000..7f1650e3d
+--- /dev/null
++++ b/luni/src/main/java/java/lang/SafeVarargs.java
+@@ -0,0 +1,30 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.lang;
++
++import java.lang.annotation.Documented;
++import java.lang.annotation.ElementType;
++import java.lang.annotation.Retention;
++import java.lang.annotation.RetentionPolicy;
++import java.lang.annotation.Target;
++
++/** @hide */
++@Documented
++@Retention(RetentionPolicy.RUNTIME)
++@Target({ElementType.CONSTRUCTOR, ElementType.METHOD})
++public @interface SafeVarargs {
++}
+diff --git a/luni/src/main/java/java/lang/reflect/InvocationTargetException.java b/luni/src/main/java/java/lang/reflect/InvocationTargetException.java
+index a87441f0c..ee75a0ea1 100644
+--- a/luni/src/main/java/java/lang/reflect/InvocationTargetException.java
++++ b/luni/src/main/java/java/lang/reflect/InvocationTargetException.java
+@@ -24,7 +24,7 @@ package java.lang.reflect;
+  * @see Method#invoke
+  * @see Constructor#newInstance
+  */
+-public class InvocationTargetException extends Exception {
++public class InvocationTargetException extends ReflectiveOperationException {
+ 
+     private static final long serialVersionUID = 4085088731926701167L;
+ 
+diff --git a/luni/src/main/java/java/net/HttpURLConnection.java b/luni/src/main/java/java/net/HttpURLConnection.java
+index a54e11a60..ced900658 100644
+--- a/luni/src/main/java/java/net/HttpURLConnection.java
++++ b/luni/src/main/java/java/net/HttpURLConnection.java
+@@ -309,6 +309,13 @@ public abstract class HttpURLConnection extends URLConnection {
+      */
+     protected int fixedContentLength = -1;
+ 
++    /**
++     * Same as {@link #fixedContentLength}, as a long. Subclasses compiled against API 19 read
++     * this field directly.
++     * @hide
++     */
++    protected long fixedContentLengthLong = -1;
++
+     // 2XX: generally "OK"
+     // 3XX: relocation/redirect
+     // 4XX: client error
+@@ -748,6 +755,15 @@ public abstract class HttpURLConnection extends URLConnection {
+             throw new IllegalArgumentException("contentLength < 0");
+         }
+         this.fixedContentLength = contentLength;
++        this.fixedContentLengthLong = contentLength;
++    }
++
++    /** @hide */
++    public void setFixedLengthStreamingMode(long contentLength) {
++        if (contentLength > Integer.MAX_VALUE) {
++            throw new IllegalArgumentException("contentLength > 2 GB is not supported");
++        }
++        setFixedLengthStreamingMode((int) contentLength);
+     }
+ 
+     /**
+diff --git a/luni/src/main/java/java/nio/charset/StandardCharsets.java b/luni/src/main/java/java/nio/charset/StandardCharsets.java
+new file mode 100644
+index 000000000..364a50d67
+--- /dev/null
++++ b/luni/src/main/java/java/nio/charset/StandardCharsets.java
+@@ -0,0 +1,33 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.nio.charset;
++
++/**
++ * Charsets every implementation provides.
++ * @since 1.7
++ * @hide
++ */
++public final class StandardCharsets {
++    private StandardCharsets() {}
++
++    public static final Charset ISO_8859_1 = Charset.forName("ISO-8859-1");
++    public static final Charset US_ASCII = Charset.forName("US-ASCII");
++    public static final Charset UTF_8 = Charset.forName("UTF-8");
++    public static final Charset UTF_16 = Charset.forName("UTF-16");
++    public static final Charset UTF_16BE = Charset.forName("UTF-16BE");
++    public static final Charset UTF_16LE = Charset.forName("UTF-16LE");
++}
+diff --git a/luni/src/main/java/java/util/Objects.java b/luni/src/main/java/java/util/Objects.java
+new file mode 100644
+index 000000000..68461abf5
+--- /dev/null
++++ b/luni/src/main/java/java/util/Objects.java
+@@ -0,0 +1,79 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util;
++
++/**
++ * Static helpers for objects.
++ * @since 1.7
++ * @hide
++ */
++public final class Objects {
++    private Objects() {}
++
++    public static <T> int compare(T a, T b, Comparator<? super T> c) {
++        return a == b ? 0 : c.compare(a, b);
++    }
++
++    public static boolean deepEquals(Object a, Object b) {
++        if (a == null || b == null) {
++            return a == b;
++        }
++        return Arrays.deepEquals(new Object[] { a }, new Object[] { b });
++    }
++
++    public static boolean equals(Object a, Object b) {
++        return (a == null) ? (b == null) : a.equals(b);
++    }
++
++    public static int hash(Object... values) {
++        return Arrays.hashCode(values);
++    }
++
++    public static int hashCode(Object o) {
++        return (o == null) ? 0 : o.hashCode();
++    }
++
++    public static boolean isNull(Object o) {
++        return o == null;
++    }
++
++    public static boolean nonNull(Object o) {
++        return o != null;
++    }
++
++    public static <T> T requireNonNull(T o) {
++        if (o == null) {
++            throw new NullPointerException();
++        }
++        return o;
++    }
++
++    public static <T> T requireNonNull(T o, String message) {
++        if (o == null) {
++            throw new NullPointerException(message);
++        }
++        return o;
++    }
++
++    public static String toString(Object o) {
++        return (o == null) ? "null" : o.toString();
++    }
++
++    public static String toString(Object o, String nullString) {
++        return (o == null) ? nullString : o.toString();
++    }
++}
+diff --git a/luni/src/main/java/java/util/function/BiConsumer.java b/luni/src/main/java/java/util/function/BiConsumer.java
+new file mode 100644
+index 000000000..4b0d61ea9
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/BiConsumer.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface BiConsumer<T, U> {
++    void accept(T t, U u);
++}
+diff --git a/luni/src/main/java/java/util/function/BiFunction.java b/luni/src/main/java/java/util/function/BiFunction.java
+new file mode 100644
+index 000000000..9eeac3472
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/BiFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface BiFunction<T, U, R> {
++    R apply(T t, U u);
++}
+diff --git a/luni/src/main/java/java/util/function/BiPredicate.java b/luni/src/main/java/java/util/function/BiPredicate.java
+new file mode 100644
+index 000000000..a1da5847b
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/BiPredicate.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface BiPredicate<T, U> {
++    boolean test(T t, U u);
++}
+diff --git a/luni/src/main/java/java/util/function/BinaryOperator.java b/luni/src/main/java/java/util/function/BinaryOperator.java
+new file mode 100644
+index 000000000..b427bb69a
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/BinaryOperator.java
+@@ -0,0 +1,26 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface BinaryOperator<T> extends BiFunction<T, T, T> {
++}
+diff --git a/luni/src/main/java/java/util/function/BooleanSupplier.java b/luni/src/main/java/java/util/function/BooleanSupplier.java
+new file mode 100644
+index 000000000..5f00f84d6
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/BooleanSupplier.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface BooleanSupplier {
++    boolean getAsBoolean();
++}
+diff --git a/luni/src/main/java/java/util/function/Consumer.java b/luni/src/main/java/java/util/function/Consumer.java
+new file mode 100644
+index 000000000..63c509d79
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/Consumer.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface Consumer<T> {
++    void accept(T t);
++}
+diff --git a/luni/src/main/java/java/util/function/DoubleBinaryOperator.java b/luni/src/main/java/java/util/function/DoubleBinaryOperator.java
+new file mode 100644
+index 000000000..deeb41922
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/DoubleBinaryOperator.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface DoubleBinaryOperator {
++    double applyAsDouble(double left, double right);
++}
+diff --git a/luni/src/main/java/java/util/function/DoubleConsumer.java b/luni/src/main/java/java/util/function/DoubleConsumer.java
+new file mode 100644
+index 000000000..4a4af6835
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/DoubleConsumer.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface DoubleConsumer {
++    void accept(double value);
++}
+diff --git a/luni/src/main/java/java/util/function/DoubleFunction.java b/luni/src/main/java/java/util/function/DoubleFunction.java
+new file mode 100644
+index 000000000..46e682d76
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/DoubleFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface DoubleFunction<R> {
++    R apply(double value);
++}
+diff --git a/luni/src/main/java/java/util/function/DoublePredicate.java b/luni/src/main/java/java/util/function/DoublePredicate.java
+new file mode 100644
+index 000000000..6c60ff66e
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/DoublePredicate.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface DoublePredicate {
++    boolean test(double value);
++}
+diff --git a/luni/src/main/java/java/util/function/DoubleSupplier.java b/luni/src/main/java/java/util/function/DoubleSupplier.java
+new file mode 100644
+index 000000000..58cad35ad
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/DoubleSupplier.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface DoubleSupplier {
++    double getAsDouble();
++}
+diff --git a/luni/src/main/java/java/util/function/DoubleToIntFunction.java b/luni/src/main/java/java/util/function/DoubleToIntFunction.java
+new file mode 100644
+index 000000000..fe076a539
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/DoubleToIntFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface DoubleToIntFunction {
++    int applyAsInt(double value);
++}
+diff --git a/luni/src/main/java/java/util/function/DoubleToLongFunction.java b/luni/src/main/java/java/util/function/DoubleToLongFunction.java
+new file mode 100644
+index 000000000..97c2f3829
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/DoubleToLongFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface DoubleToLongFunction {
++    long applyAsLong(double value);
++}
+diff --git a/luni/src/main/java/java/util/function/DoubleUnaryOperator.java b/luni/src/main/java/java/util/function/DoubleUnaryOperator.java
+new file mode 100644
+index 000000000..be49a2c94
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/DoubleUnaryOperator.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface DoubleUnaryOperator {
++    double applyAsDouble(double operand);
++}
+diff --git a/luni/src/main/java/java/util/function/Function.java b/luni/src/main/java/java/util/function/Function.java
+new file mode 100644
+index 000000000..ea55d1f96
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/Function.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface Function<T, R> {
++    R apply(T t);
++}
+diff --git a/luni/src/main/java/java/util/function/IntBinaryOperator.java b/luni/src/main/java/java/util/function/IntBinaryOperator.java
+new file mode 100644
+index 000000000..8fb6e34ac
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/IntBinaryOperator.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface IntBinaryOperator {
++    int applyAsInt(int left, int right);
++}
+diff --git a/luni/src/main/java/java/util/function/IntConsumer.java b/luni/src/main/java/java/util/function/IntConsumer.java
+new file mode 100644
+index 000000000..1c8bb2972
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/IntConsumer.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface IntConsumer {
++    void accept(int value);
++}
+diff --git a/luni/src/main/java/java/util/function/IntFunction.java b/luni/src/main/java/java/util/function/IntFunction.java
+new file mode 100644
+index 000000000..6a776aba1
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/IntFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface IntFunction<R> {
++    R apply(int value);
++}
+diff --git a/luni/src/main/java/java/util/function/IntPredicate.java b/luni/src/main/java/java/util/function/IntPredicate.java
+new file mode 100644
+index 000000000..4e420d233
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/IntPredicate.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface IntPredicate {
++    boolean test(int value);
++}
+diff --git a/luni/src/main/java/java/util/function/IntSupplier.java b/luni/src/main/java/java/util/function/IntSupplier.java
+new file mode 100644
+index 000000000..76daeb788
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/IntSupplier.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface IntSupplier {
++    int getAsInt();
++}
+diff --git a/luni/src/main/java/java/util/function/IntToDoubleFunction.java b/luni/src/main/java/java/util/function/IntToDoubleFunction.java
+new file mode 100644
+index 000000000..a24332b69
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/IntToDoubleFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface IntToDoubleFunction {
++    double applyAsDouble(int value);
++}
+diff --git a/luni/src/main/java/java/util/function/IntToLongFunction.java b/luni/src/main/java/java/util/function/IntToLongFunction.java
+new file mode 100644
+index 000000000..4a8211450
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/IntToLongFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface IntToLongFunction {
++    long applyAsLong(int value);
++}
+diff --git a/luni/src/main/java/java/util/function/IntUnaryOperator.java b/luni/src/main/java/java/util/function/IntUnaryOperator.java
+new file mode 100644
+index 000000000..f9080bd50
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/IntUnaryOperator.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface IntUnaryOperator {
++    int applyAsInt(int operand);
++}
+diff --git a/luni/src/main/java/java/util/function/LongBinaryOperator.java b/luni/src/main/java/java/util/function/LongBinaryOperator.java
+new file mode 100644
+index 000000000..1ccbc2823
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/LongBinaryOperator.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface LongBinaryOperator {
++    long applyAsLong(long left, long right);
++}
+diff --git a/luni/src/main/java/java/util/function/LongConsumer.java b/luni/src/main/java/java/util/function/LongConsumer.java
+new file mode 100644
+index 000000000..39f8650de
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/LongConsumer.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface LongConsumer {
++    void accept(long value);
++}
+diff --git a/luni/src/main/java/java/util/function/LongFunction.java b/luni/src/main/java/java/util/function/LongFunction.java
+new file mode 100644
+index 000000000..f585b638b
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/LongFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface LongFunction<R> {
++    R apply(long value);
++}
+diff --git a/luni/src/main/java/java/util/function/LongPredicate.java b/luni/src/main/java/java/util/function/LongPredicate.java
+new file mode 100644
+index 000000000..804b0b1d8
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/LongPredicate.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface LongPredicate {
++    boolean test(long value);
++}
+diff --git a/luni/src/main/java/java/util/function/LongSupplier.java b/luni/src/main/java/java/util/function/LongSupplier.java
+new file mode 100644
+index 000000000..8dbd68e51
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/LongSupplier.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface LongSupplier {
++    long getAsLong();
++}
+diff --git a/luni/src/main/java/java/util/function/LongToDoubleFunction.java b/luni/src/main/java/java/util/function/LongToDoubleFunction.java
+new file mode 100644
+index 000000000..b8ed574da
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/LongToDoubleFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface LongToDoubleFunction {
++    double applyAsDouble(long value);
++}
+diff --git a/luni/src/main/java/java/util/function/LongToIntFunction.java b/luni/src/main/java/java/util/function/LongToIntFunction.java
+new file mode 100644
+index 000000000..df5519c37
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/LongToIntFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface LongToIntFunction {
++    int applyAsInt(long value);
++}
+diff --git a/luni/src/main/java/java/util/function/LongUnaryOperator.java b/luni/src/main/java/java/util/function/LongUnaryOperator.java
+new file mode 100644
+index 000000000..0ca827557
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/LongUnaryOperator.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface LongUnaryOperator {
++    long applyAsLong(long operand);
++}
+diff --git a/luni/src/main/java/java/util/function/ObjDoubleConsumer.java b/luni/src/main/java/java/util/function/ObjDoubleConsumer.java
+new file mode 100644
+index 000000000..0c4518069
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ObjDoubleConsumer.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ObjDoubleConsumer<T> {
++    void accept(T t, double value);
++}
+diff --git a/luni/src/main/java/java/util/function/ObjIntConsumer.java b/luni/src/main/java/java/util/function/ObjIntConsumer.java
+new file mode 100644
+index 000000000..07a12130d
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ObjIntConsumer.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ObjIntConsumer<T> {
++    void accept(T t, int value);
++}
+diff --git a/luni/src/main/java/java/util/function/ObjLongConsumer.java b/luni/src/main/java/java/util/function/ObjLongConsumer.java
+new file mode 100644
+index 000000000..f68c32cf2
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ObjLongConsumer.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ObjLongConsumer<T> {
++    void accept(T t, long value);
++}
+diff --git a/luni/src/main/java/java/util/function/Predicate.java b/luni/src/main/java/java/util/function/Predicate.java
+new file mode 100644
+index 000000000..d1a528453
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/Predicate.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface Predicate<T> {
++    boolean test(T t);
++}
+diff --git a/luni/src/main/java/java/util/function/Supplier.java b/luni/src/main/java/java/util/function/Supplier.java
+new file mode 100644
+index 000000000..bfdbde0f2
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/Supplier.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface Supplier<T> {
++    T get();
++}
+diff --git a/luni/src/main/java/java/util/function/ToDoubleBiFunction.java b/luni/src/main/java/java/util/function/ToDoubleBiFunction.java
+new file mode 100644
+index 000000000..94cbc6553
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ToDoubleBiFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ToDoubleBiFunction<T, U> {
++    double applyAsDouble(T t, U u);
++}
+diff --git a/luni/src/main/java/java/util/function/ToDoubleFunction.java b/luni/src/main/java/java/util/function/ToDoubleFunction.java
+new file mode 100644
+index 000000000..b7326a77f
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ToDoubleFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ToDoubleFunction<T> {
++    double applyAsDouble(T value);
++}
+diff --git a/luni/src/main/java/java/util/function/ToIntBiFunction.java b/luni/src/main/java/java/util/function/ToIntBiFunction.java
+new file mode 100644
+index 000000000..d62455956
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ToIntBiFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ToIntBiFunction<T, U> {
++    int applyAsInt(T t, U u);
++}
+diff --git a/luni/src/main/java/java/util/function/ToIntFunction.java b/luni/src/main/java/java/util/function/ToIntFunction.java
+new file mode 100644
+index 000000000..3a8433315
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ToIntFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ToIntFunction<T> {
++    int applyAsInt(T value);
++}
+diff --git a/luni/src/main/java/java/util/function/ToLongBiFunction.java b/luni/src/main/java/java/util/function/ToLongBiFunction.java
+new file mode 100644
+index 000000000..0dbccf626
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ToLongBiFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ToLongBiFunction<T, U> {
++    long applyAsLong(T t, U u);
++}
+diff --git a/luni/src/main/java/java/util/function/ToLongFunction.java b/luni/src/main/java/java/util/function/ToLongFunction.java
+new file mode 100644
+index 000000000..0e98e6770
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/ToLongFunction.java
+@@ -0,0 +1,27 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface ToLongFunction<T> {
++    long applyAsLong(T value);
++}
+diff --git a/luni/src/main/java/java/util/function/UnaryOperator.java b/luni/src/main/java/java/util/function/UnaryOperator.java
+new file mode 100644
+index 000000000..8978c201d
+--- /dev/null
++++ b/luni/src/main/java/java/util/function/UnaryOperator.java
+@@ -0,0 +1,26 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package java.util.function;
++
++/**
++ * Functional interface without the Java 8 default methods, which this
++ * platform cannot express.
++ *
++ * @hide
++ */
++public interface UnaryOperator<T> extends Function<T, T> {
++}
+diff --git a/luni/src/main/java/java/util/jar/JarVerifier.java b/luni/src/main/java/java/util/jar/JarVerifier.java
+index ec0e08871..7c7ef1f88 100644
+--- a/luni/src/main/java/java/util/jar/JarVerifier.java
++++ b/luni/src/main/java/java/util/jar/JarVerifier.java
+@@ -51,6 +51,12 @@ import org.apache.harmony.security.utils.JarUtils;
+  * </ul>
+  */
+ class JarVerifier {
++    /**
++     * Digests to look for when there is no Digest-Algorithms attribute,
++     * strongest first. Newer signing tools no longer write SHA-1 digests.
++     */
++    private static final String DEFAULT_DIGEST_ALGORITHMS = "SHA-512 SHA-384 SHA-256 SHA SHA1";
++
+ 
+     private final String jarName;
+ 
+@@ -192,7 +198,7 @@ class JarVerifier {
+ 
+         String algorithms = attributes.getValue("Digest-Algorithms");
+         if (algorithms == null) {
+-            algorithms = "SHA SHA1";
++            algorithms = DEFAULT_DIGEST_ALGORITHMS;
+         }
+         StringTokenizer tokens = new StringTokenizer(algorithms);
+         while (tokens.hasMoreTokens()) {
+@@ -380,7 +386,7 @@ class JarVerifier {
+             int start, int end, boolean ignoreSecondEndline, boolean ignorable) {
+         String algorithms = attributes.getValue("Digest-Algorithms");
+         if (algorithms == null) {
+-            algorithms = "SHA SHA1";
++            algorithms = DEFAULT_DIGEST_ALGORITHMS;
+         }
+         StringTokenizer tokens = new StringTokenizer(algorithms);
+         while (tokens.hasMoreTokens()) {
+diff --git a/luni/src/main/java/javax/crypto/AEADBadTagException.java b/luni/src/main/java/javax/crypto/AEADBadTagException.java
+new file mode 100644
+index 000000000..4c8f78df3
+--- /dev/null
++++ b/luni/src/main/java/javax/crypto/AEADBadTagException.java
+@@ -0,0 +1,33 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package javax.crypto;
++
++/**
++ * Thrown when an authenticated cipher finds a wrong tag.
++ * @hide
++ */
++public class AEADBadTagException extends BadPaddingException {
++    private static final long serialVersionUID = -488059093241685509L;
++
++    public AEADBadTagException() {
++        super();
++    }
++
++    public AEADBadTagException(String message) {
++        super(message);
++    }
++}
+diff --git a/luni/src/main/java/javax/crypto/Cipher.java b/luni/src/main/java/javax/crypto/Cipher.java
+index c8cb6015c..30079f2cf 100644
+--- a/luni/src/main/java/javax/crypto/Cipher.java
++++ b/luni/src/main/java/javax/crypto/Cipher.java
+@@ -1361,4 +1361,25 @@ public class Cipher {
+         //FIXME jurisdiction policy files
+         return null;
+     }
++
++    /** @hide */
++    public final void updateAAD(byte[] input) {
++        updateAAD(input, 0, input.length);
++    }
++
++    /** @hide */
++    public final void updateAAD(byte[] input, int inputOffset, int inputLen) {
++        if (mode != ENCRYPT_MODE && mode != DECRYPT_MODE) {
++            throw new IllegalStateException();
++        }
++        spiImpl.engineUpdateAAD(input, inputOffset, inputLen);
++    }
++
++    /** @hide */
++    public final void updateAAD(ByteBuffer input) {
++        if (mode != ENCRYPT_MODE && mode != DECRYPT_MODE) {
++            throw new IllegalStateException();
++        }
++        spiImpl.engineUpdateAAD(input);
++    }
+ }
+diff --git a/luni/src/main/java/javax/crypto/CipherSpi.java b/luni/src/main/java/javax/crypto/CipherSpi.java
+index 1f91ba8e4..f5b93e453 100644
+--- a/luni/src/main/java/javax/crypto/CipherSpi.java
++++ b/luni/src/main/java/javax/crypto/CipherSpi.java
+@@ -550,4 +550,17 @@ public abstract class CipherSpi {
+     protected int engineGetKeySize(Key key) throws InvalidKeyException {
+         throw new UnsupportedOperationException();
+     }
++
++    /** @hide */
++    protected void engineUpdateAAD(byte[] input, int inputOffset, int inputLen) {
++        throw new UnsupportedOperationException(
++                "This cipher does not support Authenticated Encryption with Additional Data");
++    }
++
++    /** @hide */
++    protected void engineUpdateAAD(ByteBuffer input) {
++        byte[] bytes = new byte[input.remaining()];
++        input.get(bytes);
++        engineUpdateAAD(bytes, 0, bytes.length);
++    }
+ }
+diff --git a/luni/src/main/java/javax/crypto/spec/GCMParameterSpec.java b/luni/src/main/java/javax/crypto/spec/GCMParameterSpec.java
+new file mode 100644
+index 000000000..8a1f30f96
+--- /dev/null
++++ b/luni/src/main/java/javax/crypto/spec/GCMParameterSpec.java
+@@ -0,0 +1,55 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package javax.crypto.spec;
++
++import java.security.spec.AlgorithmParameterSpec;
++
++/**
++ * Parameters for a cipher in Galois/Counter Mode.
++ * @hide
++ */
++public class GCMParameterSpec implements AlgorithmParameterSpec {
++    private final int tagLen;
++    private final byte[] iv;
++
++    public GCMParameterSpec(int tagLen, byte[] iv) {
++        this(tagLen, iv, 0, iv == null ? 0 : iv.length);
++    }
++
++    public GCMParameterSpec(int tagLen, byte[] iv, int offset, int byteCount) {
++        if (tagLen < 0) {
++            throw new IllegalArgumentException("tag should be a non-negative integer");
++        }
++        if (iv == null) {
++            throw new IllegalArgumentException("iv == null");
++        }
++        if (offset < 0 || byteCount < 0 || offset > iv.length - byteCount) {
++            throw new IllegalArgumentException("invalid offset or length");
++        }
++        this.tagLen = tagLen;
++        this.iv = new byte[byteCount];
++        System.arraycopy(iv, offset, this.iv, 0, byteCount);
++    }
++
++    public int getTLen() {
++        return tagLen;
++    }
++
++    public byte[] getIV() {
++        return iv.clone();
++    }
++}
+diff --git a/luni/src/main/java/javax/net/ssl/ExtendedSSLSession.java b/luni/src/main/java/javax/net/ssl/ExtendedSSLSession.java
+new file mode 100644
+index 000000000..8ebac0214
+--- /dev/null
++++ b/luni/src/main/java/javax/net/ssl/ExtendedSSLSession.java
+@@ -0,0 +1,34 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package javax.net.ssl;
++
++import java.util.List;
++
++/**
++ * Session with additional attributes.
++ * @since 1.7
++ * @hide
++ */
++public abstract class ExtendedSSLSession implements SSLSession {
++    public abstract String[] getLocalSupportedSignatureAlgorithms();
++
++    public abstract String[] getPeerSupportedSignatureAlgorithms();
++
++    public List<SNIServerName> getRequestedServerNames() {
++        throw new UnsupportedOperationException();
++    }
++}
+diff --git a/luni/src/main/java/javax/net/ssl/SNIHostName.java b/luni/src/main/java/javax/net/ssl/SNIHostName.java
+new file mode 100644
+index 000000000..a032ef23d
+--- /dev/null
++++ b/luni/src/main/java/javax/net/ssl/SNIHostName.java
+@@ -0,0 +1,70 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package javax.net.ssl;
++
++import java.net.IDN;
++import java.nio.charset.Charset;
++import java.util.Locale;
++
++/**
++ * Host name of the Server Name Indication extension.
++ * @since 1.8
++ * @hide
++ */
++public final class SNIHostName extends SNIServerName {
++    private final String hostname;
++
++    public SNIHostName(String hostname) {
++        this(check(IDN.toASCII(hostname, IDN.USE_STD3_ASCII_RULES)), true);
++    }
++
++    public SNIHostName(byte[] encoded) {
++        this(check(IDN.toASCII(new String(encoded, Charset.forName("UTF-8")))), true);
++    }
++
++    private SNIHostName(String ascii, boolean checked) {
++        super(StandardConstants.SNI_HOST_NAME, ascii.getBytes(Charset.forName("US-ASCII")));
++        this.hostname = ascii;
++    }
++
++    private static String check(String name) {
++        if (name.length() == 0 || name.endsWith(".")) {
++            throw new IllegalArgumentException("Invalid host name: " + name);
++        }
++        return name;
++    }
++
++    public String getAsciiName() {
++        return hostname;
++    }
++
++    @Override
++    public boolean equals(Object other) {
++        return other instanceof SNIHostName
++                && hostname.equalsIgnoreCase(((SNIHostName) other).hostname);
++    }
++
++    @Override
++    public int hashCode() {
++        return 31 * 17 + hostname.toUpperCase(Locale.ENGLISH).hashCode();
++    }
++
++    @Override
++    public String toString() {
++        return "type=host_name (0), value=" + hostname;
++    }
++}
+diff --git a/luni/src/main/java/javax/net/ssl/SNIMatcher.java b/luni/src/main/java/javax/net/ssl/SNIMatcher.java
+new file mode 100644
+index 000000000..b91414381
+--- /dev/null
++++ b/luni/src/main/java/javax/net/ssl/SNIMatcher.java
+@@ -0,0 +1,39 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package javax.net.ssl;
++
++/**
++ * Decides whether a server name is acceptable.
++ * @since 1.8
++ * @hide
++ */
++public abstract class SNIMatcher {
++    private final int type;
++
++    protected SNIMatcher(int type) {
++        if (type < 0 || type > 255) {
++            throw new IllegalArgumentException("Server name type out of range: " + type);
++        }
++        this.type = type;
++    }
++
++    public final int getType() {
++        return type;
++    }
++
++    public abstract boolean matches(SNIServerName serverName);
++}
+diff --git a/luni/src/main/java/javax/net/ssl/SNIServerName.java b/luni/src/main/java/javax/net/ssl/SNIServerName.java
+new file mode 100644
+index 000000000..5a4c2cc76
+--- /dev/null
++++ b/luni/src/main/java/javax/net/ssl/SNIServerName.java
+@@ -0,0 +1,60 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package javax.net.ssl;
++
++import java.util.Arrays;
++
++/**
++ * Server name of the Server Name Indication extension.
++ * @since 1.8
++ * @hide
++ */
++public abstract class SNIServerName {
++    private final int type;
++    private final byte[] encoded;
++
++    protected SNIServerName(int type, byte[] encoded) {
++        if (type < 0 || type > 255) {
++            throw new IllegalArgumentException("Server name type out of range: " + type);
++        }
++        if (encoded == null) {
++            throw new NullPointerException("encoded == null");
++        }
++        this.type = type;
++        this.encoded = encoded.clone();
++    }
++
++    public final int getType() {
++        return type;
++    }
++
++    public final byte[] getEncoded() {
++        return encoded.clone();
++    }
++
++    @Override
++    public boolean equals(Object other) {
++        return other != null && getClass() == other.getClass()
++                && type == ((SNIServerName) other).type
++                && Arrays.equals(encoded, ((SNIServerName) other).encoded);
++    }
++
++    @Override
++    public int hashCode() {
++        return 31 * (31 * 17 + type) + Arrays.hashCode(encoded);
++    }
++}
+diff --git a/luni/src/main/java/javax/net/ssl/StandardConstants.java b/luni/src/main/java/javax/net/ssl/StandardConstants.java
+new file mode 100644
+index 000000000..30923c846
+--- /dev/null
++++ b/luni/src/main/java/javax/net/ssl/StandardConstants.java
+@@ -0,0 +1,25 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package javax.net.ssl;
++
++/** @hide */
++public final class StandardConstants {
++    private StandardConstants() {
++    }
++
++    public static final int SNI_HOST_NAME = 0x00;
++}
+diff --git a/luni/src/main/java/javax/net/ssl/X509ExtendedTrustManager.java b/luni/src/main/java/javax/net/ssl/X509ExtendedTrustManager.java
+new file mode 100644
+index 000000000..2e321edb7
+--- /dev/null
++++ b/luni/src/main/java/javax/net/ssl/X509ExtendedTrustManager.java
+@@ -0,0 +1,40 @@
++/*
++ * Compatibility API for applications built for newer platform versions.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package javax.net.ssl;
++
++import java.net.Socket;
++import java.security.cert.CertificateException;
++import java.security.cert.X509Certificate;
++
++/**
++ * Trust manager that also sees the connection being checked.
++ * @since 1.7
++ * @hide
++ */
++public abstract class X509ExtendedTrustManager implements X509TrustManager {
++    public abstract void checkClientTrusted(X509Certificate[] chain, String authType,
++            Socket socket) throws CertificateException;
++
++    public abstract void checkServerTrusted(X509Certificate[] chain, String authType,
++            Socket socket) throws CertificateException;
++
++    public abstract void checkClientTrusted(X509Certificate[] chain, String authType,
++            SSLEngine engine) throws CertificateException;
++
++    public abstract void checkServerTrusted(X509Certificate[] chain, String authType,
++            SSLEngine engine) throws CertificateException;
++}
+diff --git a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSignature.java b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSignature.java
+index bcccda721..38aa89212 100644
+--- a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSignature.java
++++ b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSignature.java
+@@ -66,14 +66,20 @@ public class OpenSSLSignature extends Signature {
+         register("SHA256WithRSAEncryption", SHA256RSA.class);
+         register("SHA256WithRSA", SHA256RSA.class);
+         register("1.2.840.113549.1.1.11", SHA256RSA.class);
++        register("2.16.840.1.101.3.4.2.1with1.2.840.113549.1.1.1", SHA256RSA.class);
++        register("2.16.840.1.101.3.4.2.1with1.2.840.113549.1.1.11", SHA256RSA.class);
+ 
+         register("SHA384WithRSAEncryption", SHA384RSA.class);
+         register("SHA384WithRSA", SHA384RSA.class);
+         register("1.2.840.113549.1.1.12", SHA384RSA.class);
++        register("2.16.840.1.101.3.4.2.2with1.2.840.113549.1.1.1", SHA384RSA.class);
++        register("2.16.840.1.101.3.4.2.2with1.2.840.113549.1.1.12", SHA384RSA.class);
+ 
+         register("SHA512WithRSAEncryption", SHA512RSA.class);
+         register("SHA512WithRSA", SHA512RSA.class);
+         register("1.2.840.113549.1.1.13", SHA512RSA.class);
++        register("2.16.840.1.101.3.4.2.3with1.2.840.113549.1.1.1", SHA512RSA.class);
++        register("2.16.840.1.101.3.4.2.3with1.2.840.113549.1.1.13", SHA512RSA.class);
+ 
+         register("SHA1withDSA", SHA1DSA.class);
+         register("SHA/DSA", SHA1DSA.class);
+diff --git a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
+index 602f48493..faa24ae5e 100644
+--- a/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
++++ b/luni/src/main/java/org/apache/harmony/xnet/provider/jsse/OpenSSLSocketImpl.java
+@@ -263,6 +263,38 @@ public class OpenSSLSocketImpl
+         }
+     }
+ 
++    /**
++     * Returns the name to send in the Server Name Indication extension, or null.
++     *
++     * Without an explicit {@link #setHostname} this is the host the socket was
++     * created for or connected to. Servers may answer TLS 1.3 clients that send
++     * no name with an unusable certificate, and only HttpURLConnection sets one.
++     */
++    private String getSniHostname() {
++        if (hostname != null) {
++            return hostname;
++        }
++        String name = wrappedHost;
++        if (name == null) {
++            InetAddress address = socket.getInetAddress();
++            if (address == null) {
++                return null;
++            }
++            // "name/1.2.3.4", or "/1.2.3.4" if it was not created from a name.
++            // Unlike getHostName() this never does a reverse lookup.
++            String text = address.toString();
++            name = text.substring(0, Math.max(text.indexOf('/'), 0));
++        }
++        if (name.endsWith(".")) {
++            name = name.substring(0, name.length() - 1);
++        }
++        // Only DNS names are allowed, no literal addresses.
++        if (name.indexOf('.') == -1 || name.indexOf(':') != -1 || InetAddress.isNumeric(name)) {
++            return null;
++        }
++        return name;
++    }
++
+     /**
+      * Perform the handshake
+      *
+@@ -331,8 +363,9 @@ public class OpenSSLSocketImpl
+             if (useSessionTickets) {
+                 NativeCrypto.SSL_clear_options(sslNativePointer, NativeCrypto.SSL_OP_NO_TICKET);
+             }
+-            if (hostname != null) {
+-                NativeCrypto.SSL_set_tlsext_host_name(sslNativePointer, hostname);
++            String sniHostname = client ? getSniHostname() : null;
++            if (sniHostname != null) {
++                NativeCrypto.SSL_set_tlsext_host_name(sslNativePointer, sniHostname);
+             }
+ 
+             boolean enableSessionCreation = sslParameters.getEnableSessionCreation();

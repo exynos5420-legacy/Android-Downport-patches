@@ -1,0 +1,76 @@
+From 4a9f9664803d19cb6a078474fac8569c9ed32869 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Thu, 17 Dec 2026 15:55:17 +0100
+Subject: [PATCH] ContactsProvider: rename getCallingPackage()
+
+ContentProvider now has a public method of that name (API 19).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I19f7c14eb36d05e25c80a1df26b6ea7278ab5e1c
+---
+ .../providers/contacts/VoicemailContentProvider.java | 12 ++++++------
+ .../contacts/BaseVoicemailProviderTest.java          |  2 +-
+ 2 files changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/src/com/android/providers/contacts/VoicemailContentProvider.java b/src/com/android/providers/contacts/VoicemailContentProvider.java
+index ec1fa38..bc0cb97 100644
+--- a/src/com/android/providers/contacts/VoicemailContentProvider.java
++++ b/src/com/android/providers/contacts/VoicemailContentProvider.java
+@@ -246,12 +246,12 @@ public class VoicemailContentProvider extends ContentProvider
+         // If content values don't contain the provider, calculate the right provider to use.
+         if (!values.containsKey(SOURCE_PACKAGE_FIELD)) {
+             String provider = uriData.hasSourcePackage() ?
+-                    uriData.getSourcePackage() : getCallingPackage();
++                    uriData.getSourcePackage() : getCallingPackage_();
+             values.put(SOURCE_PACKAGE_FIELD, provider);
+         }
+         // You must have access to the provider given in values.
+         if (!mVoicemailPermissions.callerHasFullAccess()) {
+-            checkPackagesMatch(getCallingPackage(),
++            checkPackagesMatch(getCallingPackage_(),
+                     values.getAsString(VoicemailContract.SOURCE_PACKAGE_FIELD),
+                     uriData.getUri());
+         }
+@@ -346,10 +346,10 @@ public class VoicemailContentProvider extends ContentProvider
+                 throw new SecurityException(String.format(
+                         "Provider %s does not have %s permission." +
+                                 "\nPlease set query parameter '%s' in the URI.\nURI: %s",
+-                        getCallingPackage(), Manifest.permission.READ_WRITE_ALL_VOICEMAIL,
++                        getCallingPackage_(), Manifest.permission.READ_WRITE_ALL_VOICEMAIL,
+                         VoicemailContract.PARAM_KEY_SOURCE_PACKAGE, uriData.getUri()));
+             }
+-            checkPackagesMatch(getCallingPackage(), uriData.getSourcePackage(), uriData.getUri());
++            checkPackagesMatch(getCallingPackage_(), uriData.getSourcePackage(), uriData.getUri());
+         }
+     }
+ 
+@@ -361,7 +361,7 @@ public class VoicemailContentProvider extends ContentProvider
+      * package name. It's also possible (though very unlikely) for us to be unable to work out what
+      * your calling package is, in which case we will return null.
+      */
+-    /* package for test */String getCallingPackage() {
++    /* package for test */String getCallingPackage_() {
+         int caller = Binder.getCallingUid();
+         if (caller == 0) {
+             return null;
+@@ -397,6 +397,6 @@ public class VoicemailContentProvider extends ContentProvider
+         if (mVoicemailPermissions.callerHasFullAccess()) {
+             return null;
+         }
+-        return getEqualityClause(Voicemails.SOURCE_PACKAGE, getCallingPackage());
++        return getEqualityClause(Voicemails.SOURCE_PACKAGE, getCallingPackage_());
+     }
+ }
+diff --git a/tests/src/com/android/providers/contacts/BaseVoicemailProviderTest.java b/tests/src/com/android/providers/contacts/BaseVoicemailProviderTest.java
+index 6a45872..623e197 100644
+--- a/tests/src/com/android/providers/contacts/BaseVoicemailProviderTest.java
++++ b/tests/src/com/android/providers/contacts/BaseVoicemailProviderTest.java
+@@ -179,7 +179,7 @@ public class BaseVoicemailProviderTest extends BaseContactsProvider2Test {
+         }
+ 
+         @Override
+-        protected String getCallingPackage() {
++        protected String getCallingPackage_() {
+             return getContext().getPackageName();
+         }
+ 

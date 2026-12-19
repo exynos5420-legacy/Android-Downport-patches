@@ -1,7 +1,7 @@
 From bc8b8ba7cd9976c2c3b4262528c3b6cc1e9c0d5f Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 15:33:52 +0100
-Subject: [PATCH 14/17] chagalllteRIL: send the USIM AID with GET_IMSI and
+Subject: [PATCH 14/21] chagalllteRIL: send the USIM AID with GET_IMSI and
  SIM_IO
 
 The v7 libril reads GET_IMSI's AID string (ICS sent no data, so it was

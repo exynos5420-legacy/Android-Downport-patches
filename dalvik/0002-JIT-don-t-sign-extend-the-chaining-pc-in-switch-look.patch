@@ -1,7 +1,7 @@
 From 3cc7986f76fd3e1504c941bd51a192449e942839 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 14:42:29 +0100
-Subject: [PATCH 2/2] JIT: don't sign-extend the chaining pc in switch lookups
+Subject: [PATCH 2/4] JIT: don't sign-extend the chaining pc in switch lookups
 
 findPackedSwitchIndex/findSparseSwitchIndex return the chaining cell pc
 in the low word and, for cases past MAX_CHAINED_SWITCH_CASES, the

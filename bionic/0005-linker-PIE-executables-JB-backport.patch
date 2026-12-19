@@ -1,7 +1,7 @@
 From 90ca2a4021c21b2d47d97582a61f49e197421cd5 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 12:52:22 +0100
-Subject: [PATCH 5/5] linker: PIE executables (JB backport)
+Subject: [PATCH 5/7] linker: PIE executables (JB backport)
 
 The main image's load bias comes from PT_PHDR (0 for ET_EXEC), so
 relocations, PT_DYNAMIC and write protection of a PIE executable use

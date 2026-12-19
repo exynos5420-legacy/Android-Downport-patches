@@ -1,7 +1,7 @@
 From c5320561d6896cfb78e31930cc2254da5a9f51e3 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:21:12 +0100
-Subject: [PATCH 03/17] telephony: add chagalllteRIL (CM11 Samsung XMM7260 RIL
+Subject: [PATCH 03/21] telephony: add chagalllteRIL (CM11 Samsung XMM7260 RIL
  class, ported to ICS)
 
 Samsung dial/call list/SIM status layouts, 6-element network scan

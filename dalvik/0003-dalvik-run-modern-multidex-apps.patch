@@ -1,0 +1,222 @@
+From f6b8642dfd8486c3884cf3e39c2e75ace6774fa3 Mon Sep 17 00:00:00 2001
+From: j0sh1x <aljoshua.hell@gmail.com>
+Date: Thu, 17 Dec 2026 15:55:12 +0100
+Subject: [PATCH 3/4] dalvik: run modern multidex apps
+
+Larger LinearAlloc (32 MB) for apps with many classes and dexopt
+changes needed for secondary dex files.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Change-Id: I955f39bee2ff5974a65be31f3466d3e58968507d
+---
+ dexopt/OptMain.cpp | 29 ++++++++++++++++++++---------
+ vm/JarFile.cpp     | 26 ++++++++++++++++++++------
+ vm/LinearAlloc.cpp |  2 +-
+ 3 files changed, 41 insertions(+), 16 deletions(-)
+
+diff --git a/dexopt/OptMain.cpp b/dexopt/OptMain.cpp
+index e59d6742c..1676191de 100644
+--- a/dexopt/OptMain.cpp
++++ b/dexopt/OptMain.cpp
+@@ -49,6 +49,9 @@
+ 
+ static const char* kClassesDex = "classes.dex";
+ 
++/* exit status for "no such dex in the archive"; installd relies on it */
++static const int kNoSuchDex = 42;
++
+ 
+ /*
+  * Extract "classes.dex" from zipFd into "cacheFd", leaving a little space
+@@ -56,7 +59,7 @@ static const char* kClassesDex = "classes.dex";
+  */
+ static int extractAndProcessZip(int zipFd, int cacheFd,
+     const char* debugFileName, bool isBootstrap, const char* bootClassPath,
+-    const char* dexoptFlagStr)
++    const char* dexoptFlagStr, const char* dexName)
+ {
+     ZipArchive zippy;
+     ZipEntry zipEntry;
+@@ -98,10 +101,14 @@ static int extractAndProcessZip(int zipFd, int cacheFd,
+         goto bail;
+     }
+ 
+-    zipEntry = dexZipFindEntry(&zippy, kClassesDex);
++    zipEntry = dexZipFindEntry(&zippy, dexName);
++    if (zipEntry == NULL && strcmp(dexName, kClassesDex) != 0) {
++        result = kNoSuchDex;
++        goto bail;
++    }
+     if (zipEntry == NULL) {
+         LOGW("DexOptZ: zip archive '%s' does not include %s",
+-            debugFileName, kClassesDex);
++            debugFileName, dexName);
+         goto bail;
+     }
+ 
+@@ -124,7 +131,7 @@ static int extractAndProcessZip(int zipFd, int cacheFd,
+      */
+     if (dexZipExtractEntryToFile(&zippy, zipEntry, cacheFd) != 0) {
+         LOGW("DexOptZ: extraction of %s from %s failed",
+-            kClassesDex, debugFileName);
++            dexName, debugFileName);
+         goto bail;
+     }
+ 
+@@ -204,7 +211,7 @@ bail:
+  * preoptimization.
+  */
+ static int processZipFile(int zipFd, int cacheFd, const char* zipName,
+-        const char *dexoptFlags)
++        const char *dexoptFlags, const char* dexName)
+ {
+     char* bcpCopy = NULL;
+ 
+@@ -246,7 +253,7 @@ static int processZipFile(int zipFd, int cacheFd, const char* zipName,
+     }
+ 
+     int result = extractAndProcessZip(zipFd, cacheFd, zipName, isBootstrap,
+-            bcp, dexoptFlags);
++            bcp, dexoptFlags, dexName);
+ 
+     free(bcpCopy);
+     return result;
+@@ -274,6 +281,7 @@ static int processZipFile(int zipFd, int cacheFd, const char* zipName,
+  *      for comparing against BOOTCLASSPATH; does not need to be
+  *      accessible or even exist)
+  *   5. dexopt flags
++ *   6. (optional) dex entry name, default "classes.dex"
+  *
+  * The BOOTCLASSPATH environment variable is assumed to hold the correct
+  * boot class path.  If the filename provided appears in the boot class
+@@ -290,8 +298,9 @@ static int fromZip(int argc, char* const argv[])
+     const char* zipName;
+     char* bcpCopy = NULL;
+     const char* dexoptFlags;
++    const char* dexName = kClassesDex;
+ 
+-    if (argc != 6) {
++    if (argc != 6 && argc != 7) {
+         LOGE("Wrong number of args for --zip (found %d)", argc);
+         goto bail;
+     }
+@@ -306,8 +315,10 @@ static int fromZip(int argc, char* const argv[])
+     --argc;
+     dexoptFlags = *++argv;
+     --argc;
++    if (argc == 2)
++        dexName = *++argv;
+ 
+-    result = processZipFile(zipFd, cacheFd, zipName, dexoptFlags);
++    result = processZipFile(zipFd, cacheFd, zipName, dexoptFlags, dexName);
+ 
+ bail:
+     return result;
+@@ -370,7 +381,7 @@ static int preopt(int argc, char* const argv[])
+         goto bail;
+     }
+ 
+-    result = processZipFile(zipFd, outFd, zipName, dexoptFlags);
++    result = processZipFile(zipFd, outFd, zipName, dexoptFlags, kClassesDex);
+ 
+ bail:
+     if (zipFd >= 0) {
+diff --git a/vm/JarFile.cpp b/vm/JarFile.cpp
+index 0499e9b46..8b4f1f23b 100644
+--- a/vm/JarFile.cpp
++++ b/vm/JarFile.cpp
+@@ -200,6 +200,18 @@ int dvmJarFileOpen(const char* fileName, const char* odexOutputName,
+     bool locked = false;
+     int fd = -1;
+     int result = -1;
++    const char* dexName = kDexInJarName;
++    char* archiveName = NULL;
++
++    /* "<archive>!classesN.dex" names a secondary dex of a multidex archive. */
++    const char* bang = strrchr(fileName, '!');
++    if (bang != NULL && strncmp(bang + 1, "classes", 7) == 0) {
++        archiveName = strndup(fileName, bang - fileName);
++        if (archiveName == NULL)
++            return -1;
++        dexName = bang + 1;
++        fileName = archiveName;
++    }
+ 
+     /* Even if we're not going to look at the archive, we need to
+      * open it so we can stuff it into ppJarFile.
+@@ -215,7 +227,8 @@ int dvmJarFileOpen(const char* fileName, const char* odexOutputName,
+     /* First, look for a ".odex" alongside the jar file.  It will
+      * have the same name/path except for the extension.
+      */
+-    fd = openAlternateSuffix(fileName, "odex", O_RDONLY, &cachedName);
++    if (archiveName == NULL)
++        fd = openAlternateSuffix(fileName, "odex", O_RDONLY, &cachedName);
+     if (fd >= 0) {
+         LOGV("Using alternate file (odex) for %s ...", fileName);
+         if (!dvmCheckOptHeaderAndDependencies(fd, false, 0, 0, true, true)) {
+@@ -239,7 +252,7 @@ tryArchive:
+          * Pre-created .odex absent or stale.  Look inside the jar for a
+          * "classes.dex".
+          */
+-        entry = dexZipFindEntry(&archive, kDexInJarName);
++        entry = dexZipFindEntry(&archive, dexName);
+         if (entry != NULL) {
+             bool newFile = false;
+ 
+@@ -256,7 +269,7 @@ tryArchive:
+              */
+             if (odexOutputName == NULL) {
+                 cachedName = dexOptGenerateCacheFileName(fileName,
+-                                kDexInJarName);
++                                dexName);
+                 if (cachedName == NULL)
+                     goto bail;
+             } else {
+@@ -317,7 +330,7 @@ tryArchive:
+             }
+         } else {
+             LOGI("Zip is good, but no %s inside, and no valid .odex "
+-                    "file in the same directory", kDexInJarName);
++                    "file in the same directory", dexName);
+             goto bail;
+         }
+     }
+@@ -327,7 +340,7 @@ tryArchive:
+      * doesn't have to be seeked anywhere in particular.
+      */
+     if (dvmDexFileOpenFromFd(fd, &pDvmDex) != 0) {
+-        LOGI("Unable to map %s in %s", kDexInJarName, fileName);
++        LOGI("Unable to map %s in %s", dexName, fileName);
+         goto bail;
+     }
+ 
+@@ -341,7 +354,7 @@ tryArchive:
+         locked = false;
+     }
+ 
+-    LOGV("Successfully opened '%s' in '%s'", kDexInJarName, fileName);
++    LOGV("Successfully opened '%s' in '%s'", dexName, fileName);
+ 
+     *ppJarFile = (JarFile*) calloc(1, sizeof(JarFile));
+     (*ppJarFile)->archive = archive;
+@@ -354,6 +367,7 @@ bail:
+     /* clean up, closing the open file */
+     if (archiveOpen && result != 0)
+         dexZipCloseArchive(&archive);
++    free(archiveName);
+     free(cachedName);
+     if (fd >= 0) {
+         if (locked)
+diff --git a/vm/LinearAlloc.cpp b/vm/LinearAlloc.cpp
+index 432b37bcf..a00db998e 100644
+--- a/vm/LinearAlloc.cpp
++++ b/vm/LinearAlloc.cpp
+@@ -69,7 +69,7 @@ guard the pages on debug builds.  Handy when tracking down corruption.
+ #define BLOCK_ALIGN         8
+ 
+ /* default length of memory segment (worst case is probably "dexopt") */
+-#define DEFAULT_MAX_LENGTH  (8*1024*1024)
++#define DEFAULT_MAX_LENGTH  (32*1024*1024)
+ 
+ /* leave enough space for a length word */
+ #define HEADER_EXTRA        4

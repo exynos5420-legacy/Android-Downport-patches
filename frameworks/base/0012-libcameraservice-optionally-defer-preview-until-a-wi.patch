@@ -1,7 +1,7 @@
 From 7bffa3b8ea51f0579b9c45ee657dfab6121376d8 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 15:14:41 +0100
-Subject: [PATCH 12/17] libcameraservice: optionally defer preview until a
+Subject: [PATCH 12/21] libcameraservice: optionally defer preview until a
  window is set
 
 With BOARD_CAMERA_DEFER_PREVIEW, startPreview without a preview window

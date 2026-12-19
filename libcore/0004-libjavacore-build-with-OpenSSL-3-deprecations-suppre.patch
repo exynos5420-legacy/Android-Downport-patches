@@ -1,7 +1,7 @@
 From bea77f28ac8aa65ccbc727feb9a98dd5373e4389 Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:59:05 +0100
-Subject: [PATCH 4/4] libjavacore: build with OpenSSL 3 deprecations
+Subject: [PATCH 4/6] libjavacore: build with OpenSSL 3 deprecations
  suppressed, drop unused helpers
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>

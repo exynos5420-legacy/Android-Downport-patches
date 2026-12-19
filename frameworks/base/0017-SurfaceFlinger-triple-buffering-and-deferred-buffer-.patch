@@ -1,7 +1,7 @@
 From 5f65a120ddb566261540a6243091c874e71305ef Mon Sep 17 00:00:00 2001
 From: j0sh1x <aljoshua.hell@gmail.com>
 Date: Sat, 12 Dec 2026 22:50:06 +0100
-Subject: [PATCH 17/17] SurfaceFlinger: triple buffering and deferred buffer
+Subject: [PATCH 17/21] SurfaceFlinger: triple buffering and deferred buffer
  release for HWC overlays
 
 Layers on hardware composer overlays are scanned out directly, so the

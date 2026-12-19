@@ -1,7 +1,7 @@
 From c0e5f9e1e90badaa63a38bb2481850c5e380273a Mon Sep 17 00:00:00 2001
 From: j0sh1x <j0sh1x@localhost>
 Date: Fri, 11 Dec 2026 06:32:13 +0100
-Subject: [PATCH 2/4] jsse: TLS 1.1/1.2 and modern cipher suites (OpenSSL
+Subject: [PATCH 2/6] jsse: TLS 1.1/1.2 and modern cipher suites (OpenSSL
  1.0.1)
 
 Adds TLSv1.1/TLSv1.2 and the AES-GCM/SHA-2 suites, enables TLS 1.0-1.2
